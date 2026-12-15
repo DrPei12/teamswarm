@@ -3,7 +3,7 @@ import { lstatSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { HarnessManifest } from "@team/contracts/harness-catalog";
-import type { Harness, NativePermissions, PermissionOptions } from "../types.js";
+import type { Harness, NativePermissions, PermissionOptions } from "../core/types.js";
 import { permissionValidator } from "./manifest.js";
 
 export const completeChecks = [

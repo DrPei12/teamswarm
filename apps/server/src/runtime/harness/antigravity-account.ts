@@ -4,7 +4,7 @@ import { antigravityInspection } from "./antigravity.js";
 import { nativeEntry, terminateNative } from "./native-support.js";
 import { installerEnvironment } from "./device-tools.js";
 import { spawnOwned, confirmOwnedExit } from "./owned-process.js";
-import { conflict } from "../../errors.js";
+import { conflict } from "../../api/errors.js";
 
 type Login = {
   id: string;

@@ -4,7 +4,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { z } from "zod";
-import type { HarnessRequest, PreparedExecutionEnvironment } from "../types.js";
+import type { HarnessRequest, PreparedExecutionEnvironment } from "../core/types.js";
 import { JsonRpcPeer } from "./json-rpc-peer.js";
 import { nativeEnvironment, terminateNative } from "./native-support.js";
 import { confirmOwnedExit, ownedWindowsExitEvidence, requestOwnedJobStop, spawnOwned } from "./owned-process.js";
@@ -41,7 +41,7 @@ export class CodexReviewCommands {
   constructor(
     private cli: { command: string; args: string[] },
     private configuration: Record<string, unknown>,
-    private request: HarnessRequest,
+    private request: Pick<HarnessRequest, "workspace" | "assertReviewCommand" | "onEvent" | "recordReviewCommand">,
     private environment: PreparedExecutionEnvironment,
     private verifySandbox: (sandbox: Record<string, unknown>, directory: string) => boolean,
   ) {}

@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
-import { conflict, ServiceError } from "../../errors.js";
-import type { HarnessRequest, NativeActorScope, NativeExecutionNode, NativeToolScope, PiSubspaceExecution } from "../types.js";
-import { WorkspaceAccess } from "../workspace-access.js";
+import { conflict, ServiceError } from "../../api/errors.js";
+import type { HarnessRequest, NativeActorScope, NativeExecutionNode, NativeToolScope, PiSubspaceExecution } from "../core/types.js";
+import { WorkspaceAccess } from "../workspace/workspace-access.js";
 import { piChildLifetimeMs, piChildMaxPaths, piChildMaxRequests, piChildReadChars, piChildToolNames } from "./pi-subspace-contract.js";
 
 const proof = () => randomBytes(32).toString("base64url");

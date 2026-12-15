@@ -1,33 +1,34 @@
 {
   "name": "teamswarm-product",
-  "version": "0.7.0",
+  "version": "0.7.5",
   "private": true,
   "type": "module",
   "workspaces": [
-    "teamswarm",
+    "apps/renderer",
     "apps/server",
     "packages/contracts",
     "vendor/glob-compat",
-    "vendor/minimatch-compat"
+    "vendor/minimatch-compat",
+    "vendor/tar-compat"
   ],
   "scripts": {
-    "build": "node scripts/build-product.mjs",
+    "build": "node scripts/build/build-product.mjs",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test:server": "npm run test --workspace @team/server",
-    "start": "node scripts/start-product.mjs",
-    "dev": "node scripts/start-product.mjs --dev",
+    "start": "node scripts/dev/start-product.mjs",
+    "dev": "node scripts/dev/start-product.mjs --dev",
     "check": "npm run check:docs && npm run typecheck && npm run test:server && npm run test:audit && npm run test:platform && npm run check --workspace teamswarm",
-    "desktop:prepare": "node scripts/prepare-desktop.mjs",
-    "desktop:build": "node scripts/build-desktop.mjs",
-    "desktop:unpacked": "node scripts/build-desktop.mjs --dir",
+    "desktop:prepare": "node scripts/desktop/prepare-desktop.mjs",
+    "desktop:build": "node scripts/desktop/build-desktop.mjs",
+    "desktop:unpacked": "node scripts/desktop/build-desktop.mjs --dir",
     "test:audit": "node --test tools/offline-audit/tests/*.test.mjs tools/offline-audit/src/*/*.test.mjs",
-    "check:docs": "node scripts/check-docs.mjs",
-    "harness:install": "node scripts/install-harnesses.mjs",
-    "harness:check": "node scripts/check-harness.mjs",
-    "test:platform": "node --test test/*.test.mjs",
-    "release:check": "node scripts/check-publication.mjs",
-    "test:smoke": "node scripts/smoke-service.mjs",
-    "start:rework": "node scripts/start-rework.mjs"
+    "check:docs": "node scripts/verify/check-docs.mjs",
+    "harness:install": "node scripts/harness/install-harnesses.mjs",
+    "harness:check": "node scripts/harness/check-harness.mjs",
+    "test:platform": "node --test tests/platform/*.test.mjs tests/desktop/*.test.mjs",
+    "release:check": "node scripts/release/check-publication.mjs",
+    "test:smoke": "node scripts/verify/smoke-service.mjs",
+    "start:rework": "node scripts/dev/start-rework.mjs"
   },
   "devDependencies": {
     "@openai/codex": "0.169.0",
@@ -35,7 +36,7 @@
     "@types/node": "^24.0.0",
     "electron": "44.9.1",
     "electron-builder": "26.15.3",
-    "npm": "file:vendor/npm-11.21.1-teamswarm.3.tgz",
+    "npm": "file:vendor/npm-11.21.1-teamswarm.4.tgz",
     "typescript": "^5.9.0"
   },
   "license": "MIT",
@@ -53,23 +54,27 @@
       "roarr": "3.0.0"
     },
     "@electron/asar": {
-      "glob": "14.0.2+teamswarm.1",
-      "minimatch": "11.0.1+teamswarm.1"
+      "glob": "14.0.9+teamswarm.1",
+      "minimatch": "11.0.13+teamswarm.1"
     },
     "rimraf": {
-      "glob": "14.0.2+teamswarm.1"
+      "glob": "14.0.9+teamswarm.1"
     },
     "dir-compare": {
-      "minimatch": "11.0.1+teamswarm.1"
+      "minimatch": "11.0.13+teamswarm.1"
     },
     "filelist": {
-      "minimatch": "11.0.1+teamswarm.1"
+      "minimatch": "11.0.13+teamswarm.1"
     },
     "app-builder-lib": {
-      "minimatch": "11.0.1+teamswarm.1"
+      "minimatch": "11.0.13+teamswarm.1",
+      "tar": "8.1.8+teamswarm.1"
     },
     "@electron/universal": {
-      "minimatch": "11.0.1+teamswarm.1"
+      "minimatch": "11.0.13+teamswarm.1"
+    },
+    "node-gyp": {
+      "tar": "8.1.8+teamswarm.1"
     }
   }
 }

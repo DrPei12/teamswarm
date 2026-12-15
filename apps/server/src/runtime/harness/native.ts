@@ -1,6 +1,6 @@
-import {windowBinding} from "../context-window.js";
-import { ClaudeTurnUsage } from "../claude-turn-usage.js";
-import { nativeAccess, deepseekPermissionOptions, grokPermissionOptions, piPermissionOptions, claudePermissionOptions, openCodePermissionOptions, openCodePermissions, withDefaultPermissions } from "../permission-options.js";
+import {windowBinding} from "../context/context-window.js";
+import { ClaudeTurnUsage } from "../models/claude-turn-usage.js";
+import { nativeAccess, deepseekPermissionOptions, grokPermissionOptions, piPermissionOptions, claudePermissionOptions, openCodePermissionOptions, openCodePermissions, withDefaultPermissions } from "../permissions/permission-options.js";
 import { conversationInput } from "./conversation-input.js";
 import { execFileSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { spawnOwned, confirmOwnedExit } from "./owned-process.js";
@@ -24,16 +24,16 @@ import type {
   HarnessResult,
   ExecutionConfig,
   NativeModelTurnProtocol,
-} from "../types.js";
-import { conflict, ServiceError } from "../../errors.js";
-import { redact } from "../redact.js";
+} from "../core/types.js";
+import { conflict, ServiceError } from "../../api/errors.js";
+import { redact } from "../permissions/redact.js";
 import { sessionStoreScope } from "./session-scope.js";
 import { NativeUsage } from "./native-usage.js";
-import { contextObservation, DEEPSEEK_NATIVE_WINDOW, estimateTokens, PI_COMPACTION_KEEP_RECENT } from "../context-budget.js";
+import { contextObservation, DEEPSEEK_NATIVE_WINDOW, estimateTokens, PI_COMPACTION_KEEP_RECENT } from "../context/context-budget.js";
 import { preflight, inspectExecution, type PreflightInput } from "./preflight.js";
 import { prepareExecutionEnvironment } from "./execution-environment.js";
-import { readOnlyPermissions, validateNativePermissions, policyFor } from "./permissions.js";
-import { nativeQuestions, unansweredQuestion } from "../native-questions.js";
+import { nativeCommandRestriction, readOnlyPermissions, validateNativePermissions, policyFor } from "./permissions.js";
+import { nativeQuestions, unansweredQuestion } from "../permissions/native-questions.js";
 import { CommandObservations } from "./command-observations.js";
 import { OpenCodeAcp } from "./opencode-acp.js";
 import { grokModelConfig, isolateGrokEnvironment } from "./grok-config.js";
@@ -46,6 +46,7 @@ import {
   nativeEnvironment,
   nativeEntry,
   nativeHome,
+  rootSettlementTools,
   toolBridge,
   toolEndpoint,
   openCodeProbeModelTokenEnv,
@@ -56,17 +57,29 @@ import { tagModelTurn } from "./model-turn.js";
 import { RetainedProcess, ToolUseGate, terminateRetainedProcess } from "./retained-process.js";
 import { harnessManifest } from "@team/contracts/harness-catalog";
 import { apiEffortPolicy } from "@team/contracts/model-effort";
+import { clampModelEffort, resolveModelCapabilityProfile } from "@team/contracts/model-capabilities";
 import { packageFor } from "./device-tools.js";
 import { PiDaemon, type PiTurnCheckpoint } from "./pi-daemon.js";
 import { PiProbeAuthority } from "./pi-probe-authority.js";
 import { PiSubspaceAuthority } from "./pi-subspace-authority.js";
 import { piChildTools, piDelegateTool } from "./pi-subspace-contract.js";
 import { ClaudeProbeAuthority, claudeReadProbeAgent } from "./claude-probe-authority.js";
+import { ClaudeNativeTree } from "./claude-native-tree.js";
 import { OpenCodeProbeAuthority, openCodeReadProbeAgent, openCodeReceiptArgument } from "./opencode-probe-authority.js";
 import { assertOpenCodeProbeHost, openCodeProbeSdkDirectory, openCodeProbeSdkVersion, stageOpenCodeProbeSdk } from "./opencode-probe-sdk.js";
 import { prepareGrok, grokSession } from "./grok-worker.js";
-import { needsModelRoute, supportsPiSubspaces } from "../model-routing.js";
-import { DshProbeTree } from "./dsh-probe-tree.js";
+import { effectiveNativeMode, needsModelRoute, supportsPiSubspaces } from "../models/model-routing.js";
+import { DshNativeTree, DshProbeTree } from "./dsh-probe-tree.js";
+import { observeAcpSubagentUpdate } from "./acp-harness.js";
+
+function claudeCliEffort(effort: string | null | undefined): string | null {
+  if (!effort) return null;
+  if (effort === "low" || effort === "medium" || effort === "high" || effort === "max") {
+    return effort;
+  }
+  if (effort === "xhigh") return "max";
+  return null;
+}
 
 function piCompaction(event: any) {
   if (event.type !== "pi.event" || event.event?.type !== "compaction_end" || event.event.aborted || !event.event.result) return;
@@ -335,14 +348,8 @@ export class NativeHarness implements Harness {
     if (Object.values(request.requirements).some(Boolean)) {
       try {
         if (!request.isolatedWorkspace && nativeAccess(request.config) !== "full-access") throw new Error("native_workspace_required: assign an isolated member working directory for native commands.");
-        const piPolicy = policyFor(request.config, "pi");
-        const policy = request.config.permissions;
-        if (piPolicy && !piPolicy.tools.some(tool => ["bash", "powershell"].includes(tool)))
-          throw new Error("native_command_disabled: the selected Pi tool registry has no shell tool.");
-        if ((policy?.harness === "claude-code" || policy?.harness === "grok") && policy.mode === "plan")
-          throw new Error("native_command_disabled: the selected native plan mode does not permit execution.");
-        if (policyFor(request.config, "opencode")?.permission.bash === "deny")
-          throw new Error("native_command_disabled: the selected OpenCode policy denies Bash.");
+        const restriction = nativeCommandRestriction(request.config);
+        if (restriction) throw new Error("native_command_disabled: " + restriction);
         const identity = inspectExecution(request, nativeEntry(this.id));
         const environment = prepareExecutionEnvironment(request.scratchDirectory, request.requirements);
         return { passed: true, mode: "native-member-workspace", identity, environment, modelRequests: 0,
@@ -388,12 +395,12 @@ export class NativeHarness implements Harness {
     const piDaemonReady = !!piVersion && !!piRuntime?.testedVersions.includes(piVersion) && (!!request.modelRoute || !!request.checkpointCompaction) &&
       c.access === "read-only" && !nativeCommands && !request.executionEnvironment && !request.verificationDirectory;
     const piWrite = request.piSubspaces;
-    if (piWrite && (this.id !== "pi" || !piDaemonReady || piVersion !== "1.3.0" || !request.isolatedWorkspace ||
+    if (piWrite && (this.id !== "pi" || !piDaemonReady || !request.isolatedWorkspace ||
         request.config.access !== "workspace-write" || request.config.nativeReadProbes || !request.workspaceBoundary?.writePaths.length ||
         Object.values(request.executionRequirements ?? {}).some(Boolean) || !request.modelRoute?.sourceConfig ||
         !supportsPiSubspaces(request.modelRoute.sourceConfig) || !request.modelRoute.bindNativeSessionScope ||
         !request.modelRoute.bindBeforeForward || !request.modelRoute.release))
-      throw conflict("pi_subspace_unavailable", "Use isolated Pi 1.3.0 work with bounded writes and a supported DeepSeek Chat Completions route.");
+      throw conflict("pi_subspace_unavailable", "Use isolated Pi work with bounded writes and a valid shared model route.");
     const piProbes = this.id === "pi" && c.nativeReadProbes === true;
     if (piProbes && (!piDaemonReady || piVersion !== "1.3.0" || request.config.access !== "read-only" ||
         !request.assertReadProbeCurrent || !request.modelRoute?.bindNativeSessionScope || !request.modelRoute.bindBeforeForward ||
@@ -436,10 +443,30 @@ export class NativeHarness implements Harness {
     const dshTree = this.id === "deepseek-harness" && c.nativeReadProbes ? new DshProbeTree(id, turnId, request.onEvent) : undefined;
     if (dshTree && (!request.modelRoute?.bindNativeSessionScope || nativeCommands))
       throw new Error("Native probes require a read-only model route without command execution.");
+    const sourceConfig = request.modelRoute?.sourceConfig ?? c;
+    const capabilityProfile = resolveModelCapabilityProfile(sourceConfig);
+    const nativeMode = effectiveNativeMode(request);
     const retain = !!request.modelRoute?.bindNativeTurn && !!this.retainModelEndpoint(request);
     const dshAcp = retain && this.id === "deepseek-harness";
     const retainedAcp = retain && (dshAcp || this.id === "opencode" || this.id === "grok");
     const acpTransport = this.id === "opencode" || this.id === "grok" || dshAcp;
+    const claudeFull = this.id === "claude-code" && nativeMode === "full" && !claudeTree && !claudeReview;
+    const claudeFullTree = claudeFull ? new ClaudeNativeTree(id, turnId, request.onEvent) : undefined;
+    const dshFull = this.id === "deepseek-harness" && nativeMode === "full" && !dshTree && !dshAcp;
+    const dshFullTree = dshFull ? new DshNativeTree(id, turnId, request.onEvent) : undefined;
+    const openCodeFull = this.id === "opencode" && nativeMode === "full" && !openCodeTree;
+    const defaultFullOutput = capabilityProfile.maxOutputTokens ?? 32768;
+    const dshMaxTokens =
+      c.maxOutputTokens ??
+      sourceConfig.maxOutputTokens ??
+      (dshFull ? defaultFullOutput : Math.max(8192, Math.min(defaultFullOutput, 16384)));
+    const dshRequestedEffort = sourceConfig.effort ?? c.effort;
+    const dshThinking =
+      dshRequestedEffort && dshRequestedEffort !== "none"
+        ? "enabled"
+        : !capabilityProfile.supportsDisableThinking
+          ? "enabled"
+          : "disabled";
     if (request.sessionId && this.id === "deepseek-harness" && !dshAcp) {
       throw new Error("DeepSeek Harness session resume requires an ACP-capable read-only model connection.");
     }
@@ -496,7 +523,7 @@ export class NativeHarness implements Harness {
       if (worker) worker.idleSince = undefined;
       break;
     }
-    const endpoint = claudeTree || openCodeTree || retain && !retainedAcp ? worker?.endpoint ?? await toolEndpoint(this.id) : undefined;
+    const endpoint = claudeTree || claudeFullTree || dshFullTree || openCodeTree || retain && !retainedAcp ? worker?.endpoint ?? await toolEndpoint(this.id) : undefined;
     const toolUses = new ToolUseGate();
     const lease = endpoint?.bind(openCodeTree ? { ...request, onPermission: undefined,
       onTool: async (name, args, callId, signal, scope) => {
@@ -516,14 +543,32 @@ export class NativeHarness implements Harness {
         if (name !== "team_read_file") throw conflict("claude_probe_scope", "Claude probes may only read assigned project files.");
         return request.onTool(name, claudeTree.readArguments(scope, args), callId, signal, scope);
       },
+    } : claudeFullTree ? { ...request,
+      onTool: (name, args, callId, signal, scope) => {
+        signal?.throwIfAborted();
+        claudeFullTree.assertToolAuthorized(name, scope);
+        return request.onTool(name, args, callId, signal, scope);
+      },
+    } : dshFullTree ? { ...request,
+      onTool: (name, args, callId, signal, scope) => {
+        signal?.throwIfAborted();
+        dshFullTree.assertToolAuthorized(name, scope);
+        return request.onTool(name, args, callId, signal, scope);
+      },
     } : request, openCodeTree ? undefined :
-      (caller, signal) => claudeTree ? claudeTree.resolveTool(caller, signal) : toolUses.authorize(caller, signal),
+      (caller, signal) => claudeTree
+        ? claudeTree.resolveTool(caller, signal)
+        : claudeFullTree
+          ? claudeFullTree.resolveTool(caller, signal)
+          : dshFullTree
+            ? dshFullTree.resolveTool(caller, signal)
+            : toolUses.authorize(caller, signal),
     openCodeTree ? {
       acceptControl: receipt => openCodeTree.acceptControl(receipt),
       verifyTool: (name, args, signal) => openCodeTree.verifyTool(name, args, signal),
     } : undefined);
     const bridge = endpoint ? { url: endpoint.url, permissionUrl: endpoint.permissionUrl,
-      close: claudeTree || openCodeTree ? endpoint.close : lease!.close } : await toolBridge(piWrite ? {
+      close: claudeTree || claudeFullTree || dshFullTree || openCodeTree ? endpoint.close : lease!.close } : await toolBridge(piWrite ? {
         ...request, tools: request.tools.filter(tool => tool.name !== piDelegateTool.name), onPermission: undefined,
         onTool: (name, args, callId, signal) => {
           signal?.throwIfAborted();
@@ -537,7 +582,9 @@ export class NativeHarness implements Harness {
     const closeTools = () => Promise.all([bridge.close(), probeEndpoint?.close()]);
     const closeBeforeSpawn = async () => {
       dshTree?.end();
+      dshFullTree?.end();
       claudeTree?.revoke();
+      claudeFullTree?.revoke();
       openCodeTree?.revoke();
       await Promise.all([closeTools(), openCodeTree ? request.modelRoute?.release?.() : undefined]);
       if (isolatedNativeDirectory) await rm(isolatedNativeDirectory, { recursive: true, force: true });
@@ -551,6 +598,8 @@ export class NativeHarness implements Harness {
     const spec = {
       contextWindow: request.contextWindow,
       ...(this.id === "pi" && request.contextWindow?.overrideNative ? { compactionKeepRecent: PI_COMPACTION_KEEP_RECENT } : {}),
+      ...(this.id === "pi" && sourceConfig.roleModels?.subagent?.model ? { subagentModel: "tsw-subagent" } : {}),
+      ...(this.id === "pi" ? { maxOutputTokens: c.maxOutputTokens ?? sourceConfig.maxOutputTokens ?? capabilityProfile.maxOutputTokens } : {}),
       entry,
       home,
       workspace: request.workspace,
@@ -593,11 +642,19 @@ export class NativeHarness implements Harness {
           caller.sessionId === id && caller.threadId && caller.threadId !== id
             ? dshTree.resolve(caller.threadId, signal) : false);
       }
+      if (claudeFullTree) {
+        request.modelRoute?.bindNativeSessionScope?.((actor, signal) => claudeFullTree.resolveModel(actor, signal));
+      }
+      if (dshFullTree) {
+        request.modelRoute?.bindNativeSessionScope?.((actor, signal) => dshFullTree.resolve(actor, signal));
+      }
       if (this.id === "grok") {
         if (!subscription) {
-          isolateGrokEnvironment(env);
+          isolateGrokEnvironment(env, nativeMode);
           env.GROK_HOME = home;
-          writeFileSync(path.join(home, "config.toml"), grokModelConfig(c), { mode: 0o600 });
+          writeFileSync(path.join(home, "config.toml"), grokModelConfig(c, sourceConfig.roleModels), { mode: 0o600 });
+        } else if (nativeMode === "full") {
+          isolateGrokEnvironment(env, "full");
         }
         const launch = prepareGrok(spec);
         grokTools = launch.tools;
@@ -617,26 +674,46 @@ export class NativeHarness implements Harness {
           configPath,
         ];
       } else if (this.id === "claude-code") {
-        if (request.contextWindow?.overrideNative) {
-          env.CLAUDE_CODE_MAX_CONTEXT_TOKENS = String(request.contextWindow.rawTokens);
-          if (request.contextWindow.usableTokens >= 100000)
-            env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = String(Math.min(1000000,request.contextWindow.usableTokens));
+        if (request.contextWindow) {
+          if (request.contextWindow.overrideNative || request.modelRoute || request.contextWindow.autoCompactTokens != null) {
+            env.CLAUDE_CODE_MAX_CONTEXT_TOKENS = String(request.contextWindow.rawTokens);
+            const compactWindow = request.contextWindow.autoCompactTokens ?? request.contextWindow.usableTokens;
+            if (compactWindow >= 50000)
+              env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = String(Math.min(1000000, compactWindow));
+          }
+          if (request.contextWindow.overrideNative || request.contextWindow.safeAutoCompactRatio != null) {
+            const pct = Math.round((request.contextWindow.safeAutoCompactRatio ?? 0.85) * 100);
+            if (pct >= 50 && pct <= 95)
+              env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE = String(pct);
+          }
         }
         env.CLAUDE_CONFIG_DIR = subscription ? accountHome("claude-code") : home;
         if (!subscription) {
           env.ANTHROPIC_API_KEY = env[c.credentialEnv!];
           env.ANTHROPIC_BASE_URL = c.baseUrl!;
           if (request.modelRoute) {
-            env.CLAUDE_CODE_MAX_RETRIES = "0";
+            env.CLAUDE_CODE_MAX_RETRIES = claudeFull ? "3" : "0";
             env.ANTHROPIC_DEFAULT_SONNET_MODEL = c.model!;
             env.ANTHROPIC_DEFAULT_OPUS_MODEL = c.model!;
-            env.ANTHROPIC_DEFAULT_HAIKU_MODEL = c.model!;
-            env.CLAUDE_CODE_SUBAGENT_MODEL = c.model!;
-            env.CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS = "1";
+            env.CLAUDE_CODE_SUBAGENT_MODEL = sourceConfig.roleModels?.subagent?.model
+              ? "tsw-subagent"
+              : c.model!;
+            env.ANTHROPIC_DEFAULT_HAIKU_MODEL = sourceConfig.roleModels?.utility?.model
+              ? "tsw-utility"
+              : sourceConfig.roleModels?.subagent?.model
+                ? "tsw-subagent"
+                : c.model!;
+            if (!claudeFull) {
+              env.CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS = "1";
+            }
           }
         }
         env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1";
-        env.CLAUDE_CODE_MAX_OUTPUT_TOKENS = "8192";
+        env.CLAUDE_CODE_MAX_OUTPUT_TOKENS = String(
+          c.maxOutputTokens ??
+            sourceConfig.maxOutputTokens ??
+            (claudeFull ? defaultFullOutput : 8192),
+        );
         const mcp = JSON.stringify({
           mcpServers: { teamswarm: { type: "http", url: bridge.url } },
         });
@@ -680,8 +757,16 @@ export class NativeHarness implements Harness {
           // Claude Code offers AskUserQuestion only outside --bare and only through the stdio prompt channel.
           const questions = !!request.onQuestion && c.permissions?.harness === "claude-code" && policyFor(c, "claude-code")!.mode !== "dontAsk";
           if (questions) env.CLAUDE_CODE_DISABLE_AUTO_MEMORY = "1";
+          const requestedEffort = sourceConfig.effort ?? c.effort;
+          const clampedEffort =
+            requestedEffort && capabilityProfile.supportedEfforts.length > 0
+              ? clampModelEffort(capabilityProfile, requestedEffort)
+              : subscription
+                ? requestedEffort
+                : null;
+          const cliEffort = claudeCliEffort(clampedEffort);
           args.push(
-            ...(subscription || questions ? claudeSubscriptionFlags : ["--bare"]),
+            ...(claudeFull ? [] : subscription || questions ? claudeSubscriptionFlags : ["--bare"]),
             ...(nativeAccess(c) === "full-access" ? [] : ["--restricted"]),
             "--print",
             "--verbose",
@@ -689,11 +774,10 @@ export class NativeHarness implements Harness {
             "stream-json",
             "--include-partial-messages",
             ...(c.model ? ["--model", c.model] : []),
-            ...(subscription && c.effort ? ["--effort", c.effort] : []),
+            ...(cliEffort ? ["--effort", cliEffort] : []),
             "--permission-mode",
             c.permissions?.harness === "claude-code" ? policyFor(c, "claude-code")!.mode : "dontAsk",
-            "--tools",
-            nativeTools + (questions ? ",AskUserQuestion" : ""),
+            ...(!claudeFull ? ["--tools", nativeTools + (questions ? ",AskUserQuestion" : "")] : []),
             "--allowedTools",
             (c.permissions ? "Read,Glob,Grep" : nativeTools) + ",mcp__teamswarm__*" +
               (c.permissions?.harness === "claude-code" && c.access === "workspace-write" && policyFor(c, "claude-code")!.allow?.length ? "," + policyFor(c, "claude-code")!.allow!.join(",") : ""),
@@ -740,19 +824,74 @@ export class NativeHarness implements Harness {
           env.OPENCODE_DISABLE_DEFAULT_PLUGINS = "true";
           env.OPENCODE_DISABLE_MODELS_FETCH = "true";
         }
-        env.OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX = String(c.maxOutputTokens ?? 8192);
+        const openCodeMaxOutput =
+          c.maxOutputTokens ??
+          sourceConfig.maxOutputTokens ??
+          (openCodeFull ? defaultFullOutput : 8192);
+        env.OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX = String(openCodeMaxOutput);
         const probePermission = openCodeTree ? {
           "*": "deny",
           ...(openCodeProbes ? { task: { "*": "deny", [openCodeReadProbeAgent]: "allow" } } : {}),
           ...Object.fromEntries(request.tools.map(tool => ["teamswarm_" + tool.name, "allow"])),
         } : undefined;
         const probeGuidance = `\n\nFor one independent foreground file probe, call task with subagent_type "${openCodeReadProbeAgent}", a short description, and a prompt containing only JSON {"question":"your exact question","paths":["relative/file.txt"]}. Specify one to four exact project files. Use TeamSwarm MCP for project access.`;
+        const openCodeModels: Record<string, { name: string; limit: { context: number; output: number } }> = {
+          [c.model!]: {
+            name: c.model!,
+            limit: {
+              context: request.contextWindow?.rawTokens ?? c.contextWindowTokens ?? 131072,
+              output: openCodeMaxOutput,
+            },
+          },
+        };
+        if (request.modelRoute && sourceConfig.roleModels?.subagent?.model) {
+          const subProfile = resolveModelCapabilityProfile({
+            ...sourceConfig,
+            model: sourceConfig.roleModels.subagent.model,
+            protocol: sourceConfig.roleModels.subagent.protocol ?? sourceConfig.protocol,
+            baseUrl: sourceConfig.roleModels.subagent.baseUrl ?? sourceConfig.baseUrl,
+          });
+          openCodeModels["tsw-subagent"] = {
+            name: "tsw-subagent",
+            limit: {
+              context: subProfile.safeContextCeilingTokens ?? request.contextWindow?.rawTokens ?? 131072,
+              output: subProfile.maxOutputTokens ?? 32768,
+            },
+          };
+        }
+        if (request.modelRoute && sourceConfig.roleModels?.utility?.model) {
+          const utilProfile = resolveModelCapabilityProfile({
+            ...sourceConfig,
+            model: sourceConfig.roleModels.utility.model,
+            protocol: sourceConfig.roleModels.utility.protocol ?? sourceConfig.protocol,
+            baseUrl: sourceConfig.roleModels.utility.baseUrl ?? sourceConfig.baseUrl,
+          });
+          openCodeModels["tsw-utility"] = {
+            name: "tsw-utility",
+            limit: {
+              context: utilProfile.safeContextCeilingTokens ?? request.contextWindow?.rawTokens ?? 131072,
+              output: utilProfile.maxOutputTokens ?? 32768,
+            },
+          };
+        }
+        const subagentRootToolDeny = Object.fromEntries(
+          [...rootSettlementTools].map((name) => [`teamswarm_${name}`, "deny"]),
+        );
         env.OPENCODE_CONFIG_CONTENT = JSON.stringify({
           $schema: "https://opencode.ai/config.json",
           share: "disabled",
           ...(windowsShell && !openCodeTree ? { shell: "powershell.exe" } : {}),
           ...(openCodeSigner ? { snapshot: false, enabled_providers: ["teamswarm"], plugin: [pathToFileURL(openCodeSigner).href] } : {}),
-          ...(request.contextWindow?.overrideNative ? {compaction:{auto:true,reserved:request.contextWindow.rawTokens-request.contextWindow.usableTokens}} : {}),
+          ...(request.contextWindow && (request.contextWindow.overrideNative || request.contextWindow.autoCompactTokens != null) ? {
+            compaction: {
+              auto: true,
+              reserved: Math.max(
+                8192,
+                request.contextWindow.rawTokens -
+                  (request.contextWindow.autoCompactTokens ?? request.contextWindow.usableTokens),
+              ),
+            },
+          } : {}),
           model: `teamswarm/${c.model}`,
           default_agent: "teamswarm",
           autoupdate: false,
@@ -773,15 +912,10 @@ export class NativeHarness implements Harness {
                     : c.baseUrl,
                 apiKey: `{env:${openCodeTree ? openCodeProbeModelTokenEnv : c.credentialEnv}}`,
               },
-              models: {
-                [c.model!]: {
-                  name: c.model,
-                  limit: { context: request.contextWindow?.rawTokens ?? c.contextWindowTokens ?? 131072, output: c.maxOutputTokens ?? 8192 },
-                },
-              },
+              models: openCodeModels,
             },
           },
-          permission: probePermission ?? openCodePermissions(c, nativeCommands),
+          permission: probePermission ?? openCodePermissions(c, nativeCommands, openCodeFull),
           ...(!retainedAcp && !openCodeTree ? { mcp: {
             teamswarm: { type: "remote", url: bridge.url, enabled: true },
           } } : {}),
@@ -789,13 +923,21 @@ export class NativeHarness implements Harness {
             teamswarm: {
               mode: "primary",
               prompt: instructions + (openCodeProbes ? probeGuidance : ""),
-              steps: 64,
+              steps: openCodeFull ? 128 : 64,
             },
             ...(openCodeProbes ? { [openCodeReadProbeAgent]: {
               mode: "subagent", model: `teamswarm/${c.model}`, steps: 5,
               description: "Inspect one to four assigned project files and report evidence.",
               prompt: "Use the TeamSwarm file tool to inspect only the assigned paths. Answer the question with a short summary grounded in those reads.",
               permission: { "*": "deny", teamswarm_team_read_file: "allow" },
+            } } : {}),
+            ...(openCodeFull ? { "teamswarm-subagent": {
+              mode: "subagent",
+              model: sourceConfig.roleModels?.subagent?.model ? "teamswarm/tsw-subagent" : `teamswarm/${c.model}`,
+              steps: 64,
+              description: "Execute scoped local investigation or parallel work inside this isolated workspace.",
+              prompt: "Complete the assigned scoped subtask inside this workspace and return concise factual findings to the parent agent. Leave Team submission, yield, and acceptance to the parent.",
+              permission: { ...openCodePermissions(c, nativeCommands, false), ...subagentRootToolDeny },
             } } : {}),
           },
         });
@@ -809,10 +951,17 @@ export class NativeHarness implements Harness {
         env.DSH_MAX_TOKENS_AS_SUCCESS = "false";
         // JSON is a YAML subset. No raw credential is written into the native patch.
         const patch = [
-          ...(request.contextWindow?.overrideNative ? [{id:"compaction-basic",config:{
-            thresholdRatio:request.contextWindow.effectivePercent/100,
-            headroomTokens:Math.min(65536,Math.floor(request.contextWindow.rawTokens/2))
-          }}] : []),
+          ...(request.contextWindow && (request.contextWindow.overrideNative || request.contextWindow.autoCompactTokens != null) ? [{ id: "compaction-basic", config: {
+            thresholdRatio: request.contextWindow.safeAutoCompactRatio ?? Math.min(0.85, request.contextWindow.effectivePercent / 100),
+            headroomTokens: Math.min(
+              65536,
+              Math.max(
+                8192,
+                request.contextWindow.rawTokens -
+                  (request.contextWindow.autoCompactTokens ?? request.contextWindow.usableTokens),
+              ),
+            ),
+          } }] : []),
           { id: "approval", config: { policy: c.permissions?.harness === "deepseek-harness" ? policyFor(c, "deepseek-harness")!.approval : "never" } },
           ...(dshAcp ? [{ id: "acp", config: { provider: "deepseek-official", model: c.model } }] : []),
           {
@@ -820,9 +969,9 @@ export class NativeHarness implements Harness {
             config: {
               baseURL: c.baseUrl,
               apiKeyEnv: "DEEPSEEK_API_KEY",
-              thinking: "disabled",
-              maxTokens: 8192,
-              models: [{ id: c.model, contextWindow: request.contextWindow?.rawTokens ?? DEEPSEEK_NATIVE_WINDOW, maxTokens: 8192 }],
+              thinking: dshThinking,
+              maxTokens: dshMaxTokens,
+              models: [{ id: c.model, contextWindow: request.contextWindow?.rawTokens ?? DEEPSEEK_NATIVE_WINDOW, maxTokens: dshMaxTokens }],
               retryPolicy: { mode: "normal", maxRetries: 0 },
             },
           },
@@ -830,13 +979,10 @@ export class NativeHarness implements Harness {
             // The retained ACP session has one gateway-backed API-key route. Do not
             // boot unrelated provider, installer and telemetry stacks before stdin opens.
             ...(dshAcp ? ["llm-pi-ai", "llm-deepseek-account", "deepseek-account", "plugin-manager", "otel", "session-telemetry-otel"] : []),
-            ...(!dshTree ? ["tool-subagent"] : []),
+            ...(!dshTree && !dshFull ? ["tool-subagent"] : []),
             "tool-subagent-fork",
-            "tool-subagent-control",
-            "tool-subagent-list-agents",
+            ...(!dshFull ? ["tool-subagent-control", "tool-subagent-list-agents", "workflow-ptc", "tool-workflow"] : []),
             "tool-web",
-            "workflow-ptc",
-            "tool-workflow",
             "tool-plugin-manager",
             ...(request.workspaceBoundary || dshAcp || dshTree ? ["tool-fs"] : []),
             ...(dshTree ? ["tool-fs-search"] : []),
@@ -847,6 +993,7 @@ export class NativeHarness implements Harness {
           ...(dshTree ? [{ id: "tool-subagent", config: { provider: "spawn", maxDepth: 1, enableRunInBackground: false,
             modelSelectionSettings: false, persona: "Inspect the requested project files using teamswarm_probe_read. Return the findings to the parent.",
             toolFilter: { allow: ["teamswarm_probe_read"] } } }] : []),
+          ...(dshFull ? [{ id: "tool-subagent", config: { provider: "spawn", maxDepth: 2, enableRunInBackground: true } }] : []),
           {
             id: "system-prompt",
             config: {
@@ -860,7 +1007,7 @@ export class NativeHarness implements Harness {
           },
           ...(!dshAcp ? [{
             insert: [
-              { id: "teamswarm-native-observer", name: fileURLToPath(new URL(existsSync(fileURLToPath(new URL("./dsh-observer.js", import.meta.url))) ? "./dsh-observer.js" : "./dsh-observer.ts", import.meta.url)), config: { permissionUrl: bridge.permissionUrl, ...(dshTree ? { rootSessionId: id } : {}) } },
+              { id: "teamswarm-native-observer", name: fileURLToPath(new URL(existsSync(fileURLToPath(new URL("./dsh-observer.js", import.meta.url))) ? "./dsh-observer.js" : "./dsh-observer.ts", import.meta.url)), config: { permissionUrl: bridge.permissionUrl, ...(dshTree || dshFull ? { rootSessionId: id } : {}) } },
               ...(probeEndpoint ? [{ id: "teamswarm-probe", name: fileURLToPath(new URL(existsSync(fileURLToPath(new URL("./dsh-probe-extension.js", import.meta.url))) ? "./dsh-probe-extension.js" : "./dsh-probe-extension.ts", import.meta.url)), config: { url: probeEndpoint.url, root: id } }] : []),
               {
                 id: "teamswarm-mcp",
@@ -901,6 +1048,7 @@ export class NativeHarness implements Harness {
         nativeSession: request.sessionId ? "inherited" : "unconfirmed",
         nativePermissions: c.permissions ?? null,
         nativeCommands,
+        nativeMode,
         ...(retain ? { processReused: !!worker } : {}),
         ...(dshTree || claudeTree || openCodeProbes ? { nativeReadProbes: true } : {}),
         workspace: request.workspace,
@@ -989,9 +1137,11 @@ export class NativeHarness implements Harness {
     const revoke = () => {
       permissionAbort.abort();
       dshTree?.end();
+      dshFullTree?.end();
       claudeTree?.revoke();
+      claudeFullTree?.revoke();
       openCodeTree?.revoke();
-      return draining ??= Promise.all([closeTools(), retain || claudeTree || openCodeTree ? request.modelRoute?.release?.() : undefined]).then(() => undefined);
+      return draining ??= Promise.all([closeTools(), retain || claudeTree || claudeFullTree || dshFullTree || openCodeTree ? request.modelRoute?.release?.() : undefined]).then(() => undefined);
     };
     let promptAttempted = false, promptBlocked = false;
     const dispatchStdinPrompt = (send: () => void) => {
@@ -1049,9 +1199,18 @@ export class NativeHarness implements Harness {
       const commands = new CommandObservations(this.id, path.join(home, turnId, "commands"), emit);
       const transcript = new NativeTranscript(this.id, turnId, emit);
       if (acpTransport) {
+        const acpNodes = new Map<string, import("../core/types.js").NativeExecutionNode>();
+        let acpRootSessionId: string | undefined;
         const observeAcp = (event: any) => {
           const safe = redact(event, c.credentialEnv, request.modelRoute?.token); emit("native.event", { harness: this.id, event: safe }); commands.observe(safe); transcript.observe(safe);
-          if (event.type === "session") { sessionSeen = true; emit("session.native", { harness: this.id, nativeSessionId: event.id }); }
+          if (event.type === "session") {
+            sessionSeen = true;
+            if (typeof event.id === "string" && event.id) acpRootSessionId = event.id;
+            emit("session.native", { harness: this.id, nativeSessionId: event.id });
+          }
+          if (openCodeFull && event.event) {
+            observeAcpSubagentUpdate(event.event, acpRootSessionId ?? id, turnId, acpNodes, emit);
+          }
         };
         const finishAcp = (result: HarnessResult) => {
           try { transcript.finish(result.status); }
@@ -1109,10 +1268,12 @@ export class NativeHarness implements Harness {
           event = redact(event, c.credentialEnv, request.modelRoute?.token);
           if (openCodeTree) event = JSON.parse(JSON.stringify(event, (key, value) => key === openCodeReceiptArgument ? undefined : value));
           if (dshTree?.observe(event)) return;
+          if (dshFullTree?.observe(event)) return;
           if (claudeTree) {
             claudeTree.observe(event);
             if (typeof event.parent_tool_use_id === "string" && event.type !== "control_request") return;
           }
+          claudeFullTree?.observe(event);
           emit("native.event", { harness: this.id, event });
           transcript.observe(event);
           if (acp) { acp.receive(event); return; }
@@ -1182,10 +1343,12 @@ export class NativeHarness implements Harness {
             if (event.type === "assistant") {
               if (worker && event.session_id === id) for (const block of event.message?.content ?? [])
                 if (block.type === "tool_use") toolUses.observe(block.id, block.name, worker.retiredToolUses);
-              text += (event.message?.content ?? [])
-                .filter((b: any) => b.type === "text")
-                .map((b: any) => b.text)
-                .join("");
+              if (event.parent_tool_use_id == null) {
+                text += (event.message?.content ?? [])
+                  .filter((b: any) => b.type === "text")
+                  .map((b: any) => b.text)
+                  .join("");
+              }
             }
             if (event.type === "result") {
               usage(event.usage ?? {}, true);
@@ -1221,6 +1384,7 @@ export class NativeHarness implements Harness {
                 child.stdin.end();
               } else {
                 if (dshTree && !dshTree.begin()) return;
+                if (dshFullTree && !dshFullTree.begin()) return;
                 dispatchStdinPrompt(() => child.stdin.write(
                   JSON.stringify({
                     jsonrpc: "2.0",
@@ -1285,7 +1449,7 @@ export class NativeHarness implements Harness {
               }
               // Raw facts are retained; only an explicit native turn end can establish success.
               if (fact.type === "turn/end") {
-                if (dshTree) void revoke();
+                if (dshTree || dshFullTree) void revoke();
                 const reason = fact.data?.reason;
                 terminal = {
                   status:
@@ -1373,7 +1537,10 @@ export class NativeHarness implements Harness {
         const claudeSettled = claudeTree?.settled();
         const openCodeSettled = openCodeTree?.settled();
         const clearIsolatedDirectory = isolatedNativeDirectory ? () => rm(isolatedNativeDirectory, { recursive: true, force: true }) : undefined;
-        try { claudeTree?.processExited(reclaimed, stopping === true); }
+        try {
+          claudeTree?.processExited(reclaimed, stopping === true);
+          claudeFullTree?.processExited(reclaimed, stopping === true);
+        }
         catch { observationFailure = "Claude probe termination could not be persisted."; }
         try {
           openCodeTree?.finalize(reclaimed, stopping === true);
@@ -1382,7 +1549,10 @@ export class NativeHarness implements Harness {
         } catch { observationFailure = "Native execution disposal could not be recorded."; }
         this.active.delete(id);
         if (!worker) emit(reclaimed ? "resource.released" : "resource.unconfirmed", { id: resourceId, pid: child.pid, scope: "attempt" });
-        if (reclaimed) dshTree?.processExited(stopping === true);
+        if (reclaimed) {
+          dshTree?.processExited(stopping === true);
+          dshFullTree?.processExited(stopping === true);
+        }
         let result: HarnessResult = observationFailure
           ? { status: "unknown", text, error: observationFailure }
           : stopping && shutdownAcknowledged && code === 0
@@ -1402,7 +1572,7 @@ export class NativeHarness implements Harness {
                   text,
                   error: `Native process exited (${code}) without a completion receipt. ${stderr}`,
                 });
-        if ((acp || claudeTree || claudeReview || promptBlocked) && !reclaimed && !retained) {
+        if ((acp || claudeTree || claudeFullTree || dshFullTree || claudeReview || promptBlocked) && !reclaimed && !retained) {
           this.unconfirmed.set(id, { child, resourceId, observe: request.onEvent,
             ...(clearIsolatedDirectory ? { cleanup: async () => {
               openCodeTree?.finalize(true, stopping === true);
@@ -1510,8 +1680,8 @@ export class NativeHarness implements Harness {
             provider: "deepseek-official",
             model: c.model,
             reasoningEffort:
-              c.effort === "none" || !c.effort ? "off" : c.effort,
-            maxTokens: 8192,
+              dshRequestedEffort === "none" || !dshRequestedEffort ? "off" : dshRequestedEffort,
+            maxTokens: dshMaxTokens,
           },
         }) + "\n",
       );

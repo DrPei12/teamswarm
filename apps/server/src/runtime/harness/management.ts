@@ -22,7 +22,7 @@ import {
 } from "./device-tools.js";
 import { codexCommand } from "./codex.js";
 import { nativeEntry, terminateNative } from "./native-support.js";
-import { badRequest, conflict } from "../../errors.js";
+import { badRequest, conflict } from "../../api/errors.js";
 import { antigravityInspection } from "./antigravity.js";
 
 const repository = path.resolve(

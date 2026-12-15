@@ -1,4 +1,4 @@
-import { applicationDataBase } from "../../../../../scripts/platform.cjs";
+import { applicationDataBase } from "../../../../../scripts/dev/platform.cjs";
 import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import { spawnOwned, confirmOwnedExit } from "./owned-process.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -8,7 +8,7 @@ import path from "node:path";
 import { nativeEntry, terminateNative } from "./native-support.js";
 import { installerEnvironment } from "./device-tools.js";
 import { sessionStoreScope } from "./session-scope.js";
-import { badRequest, conflict } from "../../errors.js";
+import { badRequest, conflict } from "../../api/errors.js";
 import { isolateGrokEnvironment } from "./grok-config.js";
 
 export type SubscriptionHarness = "claude-code" | "grok";

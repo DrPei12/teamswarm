@@ -8,13 +8,13 @@ import type {
   HarnessRequest,
   HarnessResult,
   PermissionOptions,
-} from "../types.js";
+} from "../core/types.js";
 import { AcpHarness } from "./acp-harness.js";
 import { JsonRpcPeer } from "./json-rpc-peer.js";
 import { nativeEntry, nativeHome, terminateNative } from "./native-support.js";
-import { usesTeamSwarmReview } from "../automatic-permission.js";
-import { nativeAccess } from "../permission-options.js";
-import { antigravityWireModel } from "../gemini-wire.js";
+import { usesTeamSwarmReview } from "../permissions/automatic-permission.js";
+import { nativeAccess } from "../permissions/permission-options.js";
+import { antigravityRoleWireModels, antigravityWireModel } from "../models/gemini-wire.js";
 import { installerEnvironment } from "./device-tools.js";
 import { spawnOwned, confirmOwnedExit } from "./owned-process.js";
 import { antigravityAccounts } from "./antigravity-account.js";
@@ -34,11 +34,8 @@ type Session = {
   modes?: { availableModes: { id: string }[] };
   configOptions?: ConfigOption[];
 };
-const args = [
-  "acp",
-  "--disable-telemetry",
-  "--include-default-customizations=false",
-];
+const baseArgs = ["acp", "--disable-telemetry"];
+const args = [...baseArgs, "--include-default-customizations=false"];
 const applicationDirectory = (home: string) =>
   "teamswarm-" +
   createHash("sha256").update(path.resolve(home)).digest("hex").slice(0, 24);
@@ -256,9 +253,17 @@ export async function configureAntigravity(
       throw new Error(`Antigravity did not apply ${id}.`);
   };
   const shared = request.modelRoute?.sourceConfig;
-  const nativeModel = shared ? antigravityWireModel : request.config.model;
+  const modelOption = current.find((o) => o.category === "model");
+  const offeredModels = new Set((modelOption?.options ?? []).map((o) => o.value));
+  const nativeModel = shared
+    ? offeredModels.has(antigravityRoleWireModels.primary)
+      ? antigravityRoleWireModels.primary
+      : offeredModels.has(antigravityWireModel)
+        ? antigravityWireModel
+        : antigravityWireModel
+    : request.config.model;
   if (nativeModel) {
-    const id = current.find((o) => o.category === "model")?.id;
+    const id = modelOption?.id;
     if (!id) throw new Error("Antigravity did not report a model selector.");
     await select(id, nativeModel);
   }
@@ -295,7 +300,7 @@ export class AntigravityHarness extends AcpHarness {
         if (usesTeamSwarmReview(config) && !config.baseUrl)
           throw new Error("Select a shared model before using automatic approval with Antigravity.");
       },
-      prepare({ request, home }) {
+      prepare({ request, home, nativeMode }) {
         const profile = applicationDirectory(home);
         const automatic = usesTeamSwarmReview(request.config);
         const manual = (request.config.permissions?.mode === "default" || automatic) && request.config.access !== "read-only";
@@ -329,7 +334,7 @@ export class AntigravityHarness extends AcpHarness {
         }
         return {
           args: [
-            ...args,
+            ...(nativeMode === "full" ? baseArgs : args),
             "--app-data-dir",
             profile,
             ...(request.config.access !== "read-only" &&
@@ -356,8 +361,10 @@ export class AntigravityHarness extends AcpHarness {
     });
     // The native CLI compacts its own history; local estimates must not force
     // a replacement session merely because native capacity is unreported.
+    // With full gemini-wire thinking/signature fidelity and ModelMetadataTree,
+    // shared model sessions resume cleanly across ACP session/load (ADR-005 §3.5.3 #3).
     this.capabilities.contextCompaction = true;
-    this.capabilities.sharedModelResume = false;
+    this.capabilities.sharedModelResume = true;
   }
   override async execute(request: HarnessRequest): Promise<HarnessResult> {
     if (usesTeamSwarmReview(request.config) && !request.modelRoute)

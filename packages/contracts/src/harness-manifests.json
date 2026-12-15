@@ -62,6 +62,30 @@
     "session": {
       "resume": true
     },
+    "workbenchProfile": {
+      "weightClass": "standard-cli",
+      "senescenceSensitivity": "unknown",
+      "bestFor": [
+        "Standard ACP tool-loop implementation and code search",
+        "Routine scoped edits and terminal checks"
+      ],
+      "watchouts": [
+        "Native permission denial aborts the current turn",
+        "No TeamSwarm OS sandbox is added beyond native permissions"
+      ],
+      "distinctiveCapabilities": [
+        { "key": "native_check_receipts", "declared": true },
+        { "key": "session_resume", "declared": true }
+      ]
+    },
+    "nativeCapabilities": {
+      "supportsFullMode": true,
+      "fullModeFeatures": ["subagents", "multi_model_roles"],
+      "toolInterception": "none",
+      "roleAliases": {
+        "utility": ["tsw-utility", "grok-utility", "grok-mini", "grok-3-mini*"]
+      }
+    },
     "description": {
       "execution": {
         "tools": [
@@ -174,6 +198,33 @@
     },
     "session": {
       "resume": true
+    },
+    "workbenchProfile": {
+      "weightClass": "heavy-cli",
+      "senescenceSensitivity": "high",
+      "bestFor": [
+        "Structured multi-file patching and complex terminal check loops",
+        "Controlled execution with native OS sandbox enforcement",
+        "Native subagent delegation and verified computer/browser tools"
+      ],
+      "watchouts": [
+        "High senescence sensitivity after repeated destructive compactions",
+        "Validate reported Windows sandbox boundary at session start"
+      ],
+      "distinctiveCapabilities": [
+        { "key": "os_sandbox", "declared": true, "platforms": ["win32", "darwin", "linux"] },
+        { "key": "native_subagents", "declared": true },
+        { "key": "native_check_receipts", "declared": true },
+        { "key": "session_resume", "declared": true },
+        { "key": "computer_use", "declared": true, "requiresPermissionPreset": ["auto", "full-access"], "note": "Requires local probe verification and user permission" },
+        { "key": "browser_use", "declared": true, "requiresPermissionPreset": ["auto", "full-access"], "note": "Requires local probe verification and user permission" },
+        { "key": "native_web_search", "declared": true, "note": "Depends on active network and sandbox policy" }
+      ]
+    },
+    "nativeCapabilities": {
+      "supportsFullMode": true,
+      "fullModeFeatures": ["subagents", "background_tasks", "multi_model_roles"],
+      "toolInterception": "none"
     },
     "description": {
       "execution": {
@@ -299,6 +350,36 @@
     },
     "session": {
       "resume": true
+    },
+    "workbenchProfile": {
+      "weightClass": "heavy-cli",
+      "senescenceSensitivity": "medium",
+      "bestFor": [
+        "Deep exploration and multi-file refactoring in large codebases",
+        "Native subagent divide-and-conquer with strong session longevity",
+        "Native MCP and Bash check workflows"
+      ],
+      "watchouts": [
+        "Bash OS sandbox is unavailable on native Windows",
+        "Resident processes stay bucketed per configuration"
+      ],
+      "distinctiveCapabilities": [
+        { "key": "native_subagents", "declared": true },
+        { "key": "native_mcp", "declared": true },
+        { "key": "native_check_receipts", "declared": true },
+        { "key": "session_resume", "declared": true },
+        { "key": "os_sandbox", "declared": true, "platforms": ["darwin", "linux"], "note": "Optional Bash sandbox on macOS/Linux; unavailable on native Windows" }
+      ]
+    },
+    "nativeCapabilities": {
+      "supportsFullMode": true,
+      "fullModeFeatures": ["subagents", "background_tasks", "custom_extensions", "multi_model_roles"],
+      "toolInterception": "none",
+      "roleAliases": {
+        "primary": ["claude-opus-*", "claude-sonnet-*"],
+        "subagent": ["tsw-subagent", "claude-subagent"],
+        "utility": ["tsw-utility", "claude-haiku-*", "claude-3-5-haiku-*", "claude-3-haiku-*"]
+      }
     },
     "description": {
       "execution": {
@@ -436,6 +517,33 @@
     "session": {
       "resume": true
     },
+    "workbenchProfile": {
+      "weightClass": "lightweight-sdk",
+      "senescenceSensitivity": "low",
+      "bestFor": [
+        "Lightweight scripts and low-latency short tool loops",
+        "Localized file edits and rapid verification",
+        "Low-memory concurrent worker capacity"
+      ],
+      "watchouts": [
+        "No separate OS sandbox; inherits local account permissions",
+        "Isolated subspace child mode has no terminal commands"
+      ],
+      "distinctiveCapabilities": [
+        { "key": "fast_startup", "declared": true },
+        { "key": "session_resume", "declared": true },
+        { "key": "native_check_receipts", "declared": true }
+      ]
+    },
+    "nativeCapabilities": {
+      "supportsFullMode": true,
+      "fullModeFeatures": ["subagents", "multi_model_roles"],
+      "toolInterception": "none",
+      "roleAliases": {
+        "subagent": ["tsw-subagent"],
+        "utility": ["tsw-utility"]
+      }
+    },
     "description": {
       "execution": {
         "tools": [
@@ -552,6 +660,32 @@
     },
     "session": {
       "resume": true
+    },
+    "workbenchProfile": {
+      "weightClass": "standard-cli",
+      "senescenceSensitivity": "unknown",
+      "bestFor": [
+        "Routine engineering tasks needing sandbox-policy and command jobs",
+        "Composable SDK execution with native check receipts"
+      ],
+      "watchouts": [
+        "Windows pwsh backend reports partial sandbox enforcement",
+        "Installed SDK 0.2.0-rc.2 starts fresh sessions instead of cross-process resume"
+      ],
+      "distinctiveCapabilities": [
+        { "key": "native_check_receipts", "declared": true },
+        { "key": "os_sandbox", "declared": true, "platforms": ["darwin", "linux", "win32"], "note": "Windows pwsh backend reports partial enforcement" },
+        { "key": "session_resume", "declared": false, "note": "Installed SDK 0.2.0-rc.2 requires a fresh session for new executions" }
+      ]
+    },
+    "nativeCapabilities": {
+      "supportsFullMode": true,
+      "fullModeFeatures": ["subagents", "dynamic_workflows", "multi_model_roles"],
+      "toolInterception": "none",
+      "roleAliases": {
+        "subagent": ["tsw-subagent"],
+        "utility": ["tsw-utility"]
+      }
     },
     "description": {
       "execution": {
@@ -683,6 +817,32 @@
     "session": {
       "resume": true
     },
+    "workbenchProfile": {
+      "weightClass": "standard-cli",
+      "senescenceSensitivity": "medium",
+      "bestFor": [
+        "Standard ACP multi-language coding workflows",
+        "Tasks requiring fine-grained allow/ask/deny tool path rules"
+      ],
+      "watchouts": [
+        "No TeamSwarm OS sandbox is added beyond native permission rules",
+        "Does not share credentials across unisolated serve sessions"
+      ],
+      "distinctiveCapabilities": [
+        { "key": "native_subagents", "declared": true },
+        { "key": "native_check_receipts", "declared": true },
+        { "key": "session_resume", "declared": true }
+      ]
+    },
+    "nativeCapabilities": {
+      "supportsFullMode": true,
+      "fullModeFeatures": ["subagents", "multi_model_roles"],
+      "toolInterception": "none",
+      "roleAliases": {
+        "subagent": ["tsw-subagent"],
+        "utility": ["tsw-utility"]
+      }
+    },
     "description": {
       "execution": {
         "tools": [
@@ -774,6 +934,33 @@
     },
     "session": {
       "resume": true
+    },
+    "workbenchProfile": {
+      "weightClass": "visual-ide",
+      "senescenceSensitivity": "low",
+      "bestFor": [
+        "Visual UI verification and live browser interaction checks",
+        "Long-horizon large-block editing with low senescence"
+      ],
+      "watchouts": [
+        "Depends on local Antigravity ACP login and permission mode",
+        "Native subscription is not forwarded to third-party Harnesses"
+      ],
+      "distinctiveCapabilities": [
+        { "key": "browser_use", "declared": true, "note": "Bound to local Antigravity ACP observation" },
+        { "key": "vision_multimodal", "declared": true, "note": "Bound to local Antigravity ACP observation" },
+        { "key": "session_resume", "declared": true }
+      ]
+    },
+    "nativeCapabilities": {
+      "supportsFullMode": true,
+      "fullModeFeatures": ["subagents", "custom_extensions", "multi_model_roles"],
+      "toolInterception": "none",
+      "roleAliases": {
+        "primary": ["gemini-3.8-pro"],
+        "subagent": ["gemini-3.8-flash"],
+        "utility": ["gemini-3.8-flash-lite"]
+      }
     },
     "description": {
       "execution": {

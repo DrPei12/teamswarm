@@ -9,7 +9,7 @@ import { randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { createInterface } from "node:readline";
 import path from "node:path";
-import type { HarnessResult, NativeCompactionPreparation, PiChildSubmission } from "../types.js";
+import type { HarnessResult, NativeCompactionPreparation, PiChildSubmission } from "../core/types.js";
 import { piChildLifetimeMs, piChildMaxPaths, piChildOutputTokens, piChildTools, piDelegateTool } from "./pi-subspace-contract.js";
 import type { PiTurnCheckpoint } from "./pi-daemon.js";
 
@@ -79,10 +79,10 @@ function controlModelFetch(session: any, turn: AbortSignal, actor: { id: string;
   };
 }
 
-async function piProbeTool(spec: { workspace: string; home: string; config: { model: string }; probe: ProbeSpec },
+async function piProbeTool(spec: { workspace: string; home: string; config: { model: string }; subagentModel?: string; probe: ProbeSpec },
     pi: any, runtime: any, provider: string, nativeSessionId: string, route: URL,
     turnSignal: AbortSignal, requestCheckpoint: RequestCheckpoint) {
-  const { WorkspaceAccess } = await import("../workspace-access.js");
+  const { WorkspaceAccess } = await import("../workspace/workspace-access.js");
   let used = false;
   return {
     name: "team_pi_probe",
@@ -165,7 +165,8 @@ async function piProbeTool(spec: { workspace: string; home: string; config: { mo
             return { content: [{ type: "text", text: read.text }], details: null };
           },
         };
-        const model = runtime.getModel(provider, spec.config.model);
+        const childModelId = spec.subagentModel ?? spec.config.model;
+        const model = runtime.getModel(provider, childModelId) ?? runtime.getModel(provider, spec.config.model);
         ({ session: child } = await pi.createAgentSession({
           cwd: spec.workspace, agentDir: spec.home, modelRuntime: runtime,
           model: { ...model, contextWindow: Math.min(model.contextWindow, 8192), maxTokens: Math.min(model.maxTokens, 512) },
@@ -213,7 +214,7 @@ async function piProbeTool(spec: { workspace: string; home: string; config: { mo
   };
 }
 
-function piDelegationTool(spec: { workspace: string; home: string; config: { model: string }; subspaces: SubspaceSpec },
+function piDelegationTool(spec: { workspace: string; home: string; config: { model: string }; subagentModel?: string; subspaces: SubspaceSpec },
     pi: any, runtime: any, provider: string, nativeSessionId: string, route: URL,
     turnSignal: AbortSignal, requestCheckpoint: RequestCheckpoint) {
   return {
@@ -267,7 +268,8 @@ function piDelegationTool(spec: { workspace: string; home: string; config: { mod
             return data.result;
           },
         }));
-        const model = runtime.getModel(provider, spec.config.model);
+        const childModelId = spec.subagentModel ?? spec.config.model;
+        const model = runtime.getModel(provider, childModelId) ?? runtime.getModel(provider, spec.config.model);
         ({ session: child } = await pi.createAgentSession({
           cwd: spec.workspace, agentDir: spec.home, modelRuntime: runtime,
           model: { ...model, maxTokens: Math.min(model.maxTokens, piChildOutputTokens) },
@@ -326,6 +328,38 @@ async function executePi(
   };
   try {
     if (!apiKey) throw new Error("The Pi model credential is unavailable.");
+    const baseModelSpec = {
+      reasoning: Boolean(spec.config.thinkingFormat || spec.config.effort),
+      ...(spec.config.effort
+        ? { thinkingLevelMap: { [spec.config.effort]: spec.config.effort } }
+        : {}),
+      ...(spec.config.thinkingFormat || spec.config.effort
+        ? {
+            compat: {
+              ...(spec.config.thinkingFormat
+                ? { thinkingFormat: spec.config.thinkingFormat }
+                : {}),
+              ...(spec.config.effort
+                ? { supportsReasoningEffort: true }
+                : {}),
+              supportsDeveloperRole: false,
+            },
+          }
+        : {}),
+      input: ["text"],
+      contextWindow:
+        spec.contextWindow?.rawTokens ??
+        spec.config.contextWindowTokens ??
+        131072,
+      maxTokens: spec.maxOutputTokens ?? spec.config.maxOutputTokens ?? 8192,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    };
+    const registeredModels = [
+      { id: spec.config.model, name: spec.config.model, ...baseModelSpec },
+      ...(spec.subagentModel && spec.subagentModel !== spec.config.model
+        ? [{ id: spec.subagentModel, name: spec.subagentModel, ...baseModelSpec }]
+        : []),
+    ];
     runtime.registerProvider(provider, {
       baseUrl: spec.config.baseUrl,
       api:
@@ -335,36 +369,7 @@ async function executePi(
             ? "anthropic-messages"
             : "openai-completions",
       apiKey: "runtime",
-      models: [
-        {
-          id: spec.config.model,
-          name: spec.config.model,
-          reasoning: Boolean(spec.config.thinkingFormat || spec.config.effort),
-          ...(spec.config.effort
-            ? { thinkingLevelMap: { [spec.config.effort]: spec.config.effort } }
-            : {}),
-          ...(spec.config.thinkingFormat || spec.config.effort
-            ? {
-                compat: {
-                  ...(spec.config.thinkingFormat
-                    ? { thinkingFormat: spec.config.thinkingFormat }
-                    : {}),
-                  ...(spec.config.effort
-                    ? { supportsReasoningEffort: true }
-                    : {}),
-                  supportsDeveloperRole: false,
-                },
-              }
-            : {}),
-          input: ["text"],
-          contextWindow:
-            spec.contextWindow?.rawTokens ??
-            spec.config.contextWindowTokens ??
-            131072,
-          maxTokens: spec.config.maxOutputTokens ?? 8192,
-          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-        },
-      ],
+      models: registeredModels,
     });
     await runtime.setRuntimeApiKey(provider, apiKey);
     const resumePath = path.join(spec.home, "session-path.json");

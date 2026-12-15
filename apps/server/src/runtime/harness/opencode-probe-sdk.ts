@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { lstat, mkdir, mkdtemp, open, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { applicationDataBase } from "../../../../../scripts/platform.cjs";
+import { applicationDataBase } from "../../../../../scripts/dev/platform.cjs";
 
 export const openCodeProbeSdkVersion = "1.18.35";
 export const openCodeProbeSdkFiles = Object.freeze({

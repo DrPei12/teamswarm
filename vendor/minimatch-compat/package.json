@@ -1,6 +1,6 @@
 {
   "name": "minimatch",
-  "version": "11.0.1+teamswarm.1",
+  "version": "11.0.13+teamswarm.1",
   "private": true,
   "main": "index.cjs",
   "types": "index.d.ts",
@@ -14,6 +14,6 @@
   },
   "license": "MIT",
   "dependencies": {
-    "minimatch-upstream": "npm:minimatch@11.0.1"
+    "minimatch-upstream": "npm:minimatch@11.0.13"
   }
 }

@@ -1,0 +1,1488 @@
+import { AllocationBoard } from "../collaboration/AllocationBoard";
+import {
+  MemberPermissionPicker,
+  currentMemberPreset,
+} from "../members/MemberPermissionPicker";
+import type { MemberPermissionPreset } from "@team/contracts/allocation";
+import {
+  permissionsForAccess,
+  permissionsForHarness,
+} from "../execution/permissions";
+import { FieldSelect } from "../../design-system/components/FieldSelect";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import {
+  AlertCircle,
+  Check,
+  ChevronDown,
+  Download,
+  LoaderCircle,
+  Pencil,
+  Plus,
+  RotateCcw,
+  Trash2,
+  Upload,
+} from "lucide-react";
+import type {
+  ConnectionProtocol,
+  ExecutionResource,
+  ModelAccess,
+  TeamCapabilities,
+} from "@team/contracts/allocation";
+import { harnessManifest } from "@team/contracts/harness-catalog";
+import { resolveModelCapabilityProfile } from "@team/contracts/model-capabilities";
+import type {
+  ExecutionConfig,
+  HarnessNativeMode,
+  ModelRoleTarget,
+} from "@team/contracts/runtime";
+import { Disclosure } from "../../design-system/components/Disclosure";
+import type { Workspace } from "../../state/store";
+import { ApiError, api, product } from "../../services/service";
+import { useI18n } from "../../i18n/i18n";
+import { ModelPicker } from "../models/ModelPicker";
+import { HarnessInstallation } from "../models/HarnessInstallation";
+import { HarnessAccount, hasSubscription } from "../models/HarnessAccount";
+import {
+  useHarnessCatalog,
+  supportedEfforts,
+  effortLabel,
+  type HarnessInspection,
+} from "../models/harnessCatalog.ts";
+import {
+  allocationMessage,
+  availabilityFacts,
+  availabilityStatus,
+  configFields,
+  isCustomProvider,
+  previewPackage,
+  reservedResourceId,
+  resourceIssues,
+  type HarnessObservation,
+  type PackagePreview,
+  type ServerPackagePreview,
+} from "../collaboration/allocation";
+
+const issueLabels: Record<string, string> = {
+  incompatible_protocol: "Protocol not supported by this harness",
+  unknown_harness: "Unknown harness",
+  missing_configuration: "Missing model, endpoint or credential reference",
+  unsupported_context_window:
+    "This Harness does not accept a context window override",
+  unsupported_output_budget:
+    "This Harness does not accept an output token budget",
+  unsupported_effort: "This harness does not support an explicit effort",
+  unsupported_thinking_format: "Thinking format requires Pi chat completions",
+};
+
+const statusLabels: Record<string, string> = {
+  not_checked: "Not checked",
+  available: "Execution access observed",
+  not_installed: "Not installed",
+  missing_credentials: "Missing credentials",
+  incompatible: "Incompatible",
+  unavailable: "Unavailable",
+  stale: "Stale",
+};
+
+export function AllocationSettings({
+  teamId,
+  workspace,
+  assignmentsOnly = false,
+}: {
+  teamId: string;
+  workspace: Workspace;
+  assignmentsOnly?: boolean;
+}) {
+  const { t } = useI18n();
+  const [resources, setResources] = useState<ExecutionResource[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [editing, setEditing] = useState<ExecutionResource | "new" | null>(
+    null,
+  );
+  const [observations, setObservations] = useState<
+    Record<string, HarnessObservation>
+  >({});
+  const [checking, setChecking] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const result = assignmentsOnly
+        ? await api<{ resources: ExecutionResource[] }>(
+            `/teams/${teamId}/resources?enabled=true`,
+          )
+        : await product.resources(teamId);
+      setResources(result.resources);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  }, [teamId, assignmentsOnly]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const check = useCallback(async () => {
+    setChecking(true);
+    setError("");
+    const harnesses = [...new Set(resources.map((r) => r.config.harness))];
+    const entries = await Promise.all(
+      harnesses.map(async (id) => {
+        try {
+          const result = await api<HarnessObservation>(
+            `/harnesses/${encodeURIComponent(id)}/check`,
+            {},
+          );
+          return [id, result] as const;
+        } catch (e) {
+          return [
+            id,
+            {
+              checkedAt: new Date().toISOString(),
+              status: "unavailable",
+              error: (e as Error).message,
+            } as HarnessObservation,
+          ] as const;
+        }
+      }),
+    );
+    setObservations(Object.fromEntries(entries));
+    setChecking(false);
+  }, [resources]);
+
+  const reserved = resources.find((r) => r.id === reservedResourceId);
+  const stored = resources.filter(
+    (r) => r.id !== reservedResourceId && !r.id.startsWith("cap_"),
+  );
+  const action = async (run: () => Promise<unknown>, done: string) => {
+    setError("");
+    setNotice("");
+    try {
+      await run();
+      setNotice(done);
+      setEditing(null);
+      await load();
+    } catch (e) {
+      const conflict = e instanceof ApiError && e.code === "version_conflict";
+      setError(
+        e instanceof ApiError
+          ? conflict
+            ? allocationMessage("version_changed", e.message)
+            : allocationMessage(e.code, e.message)
+          : (e as Error).message,
+      );
+      // A stale optimistic version is a real state change: show the current
+      // version instead of leaving the outdated row on screen.
+      if (conflict) await load();
+    }
+  };
+
+  return (
+    <div className="allocation-settings">
+      {!assignmentsOnly && (
+        <section
+          className="allocation-section"
+          aria-label={t("Execution resources")}
+        >
+          <header className="allocation-heading">
+            <h3>{t("Execution resources")}</h3>
+            <div className="allocation-actions">
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => void check()}
+                disabled={checking || !resources.length}
+              >
+                {checking ? (
+                  <LoaderCircle size={15} className="spinner" />
+                ) : (
+                  <RotateCcw size={15} />
+                )}{" "}
+                {t("Check availability")}
+              </button>
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => void load()}
+                disabled={loading}
+              >
+                {t("Reload")}
+              </button>
+              <button
+                type="button"
+                className="primary-button"
+                onClick={() => setEditing("new")}
+              >
+                <Plus size={15} /> {t("Add resource")}
+              </button>
+            </div>
+          </header>
+
+          {loading ? (
+            <p role="status">
+              <LoaderCircle size={15} className="spinner" /> {t("Loading…")}
+            </p>
+          ) : (
+            <>
+              {!stored.length && <p>{t("No additional resources yet.")}</p>}
+              <ul className="resource-list">
+                {reserved && (
+                  <ResourceRow
+                    key={reserved.id}
+                    resource={reserved}
+                    observation={observations[reserved.config.harness]}
+                    reserved
+                  />
+                )}
+                {stored.map((resource) => (
+                  <ResourceRow
+                    key={resource.id}
+                    resource={resource}
+                    observation={observations[resource.config.harness]}
+                    onEdit={() => setEditing(resource)}
+                    onDelete={async () => {
+                      await product.deleteResource(
+                        teamId,
+                        resource.id,
+                        resource.version,
+                      );
+                      setNotice("Resource removed.");
+                      await load();
+                    }}
+                  />
+                ))}
+              </ul>
+            </>
+          )}
+        </section>
+      )}
+      {editing && (
+        <ResourceForm
+          key={editing === "new" ? "new" : editing.id}
+          teamId={teamId}
+          resource={editing === "new" ? null : editing}
+          onCancel={() => setEditing(null)}
+          onSubmit={(input) =>
+            action(
+              () =>
+                editing === "new"
+                  ? product.createResource(teamId, input)
+                  : product.updateResource(teamId, editing.id, {
+                      expectedVersion: editing.version,
+                      ...input,
+                    }),
+              editing === "new" ? "Resource created." : "Resource saved.",
+            )
+          }
+        />
+      )}
+      <AllocationBoard
+        teamId={teamId}
+        workspace={workspace}
+        resources={resources}
+        onChanged={load}
+      />
+      {!assignmentsOnly && (
+        <PortablePackagePanel
+          teamId={teamId}
+          resources={stored}
+          onImported={load}
+        />
+      )}
+      {notice && (
+        <p className="allocation-success" role="status">
+          <Check size={15} /> {t(notice)}
+        </p>
+      )}
+      {error && (
+        <p className="form-error" role="alert">
+          <AlertCircle size={15} /> {t(error)}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function ResourceRow({
+  resource,
+  observation,
+  reserved = false,
+  onEdit,
+  onDelete,
+}: {
+  resource: ExecutionResource;
+  observation: HarnessObservation | undefined;
+  reserved?: boolean;
+  onEdit?: () => void;
+  onDelete?: () => Promise<void>;
+}) {
+  const { t } = useI18n();
+  const [removalVersion, setRemovalVersion] = useState<number | null>(null);
+  const [removing, setRemoving] = useState(false);
+  const [removalError, setRemovalError] = useState("");
+  const issues = resourceIssues(resource.config);
+  const custom = isCustomProvider(resource.config);
+  const status = availabilityStatus(observation, resource.config);
+  const facts = availabilityFacts(observation, resource.config);
+  return (
+    <li className={`resource-row${reserved ? " reserved" : ""}`}>
+      <div className="resource-head">
+        <div>
+          <strong>{reserved ? t("Team default") : resource.name}</strong>
+        </div>
+        <div className="resource-actions">
+          <span className={`status-badge ${status}`}>
+            {t(statusLabels[status])}
+          </span>
+          {onEdit && (
+            <button type="button" className="text-button" onClick={onEdit}>
+              <Pencil size={14} /> {t("Edit")}
+            </button>
+          )}
+          {onDelete && (
+            <button
+              type="button"
+              className="text-button"
+              onClick={() => {
+                setRemovalVersion(resource.version);
+                setRemovalError("");
+              }}
+            >
+              <Trash2 size={14} /> {t("Remove")}
+            </button>
+          )}
+        </div>
+      </div>
+      {onDelete && removalVersion !== null && (
+        <div
+          className="resource-delete-confirm"
+          role="group"
+          aria-label={t("Delete saved resource")}
+        >
+          <span>{t("Delete “{name}”?", { name: resource.name })}</span>
+          <button
+            type="button"
+            className="secondary-button"
+            disabled={removing}
+            onClick={() => setRemovalVersion(null)}
+          >
+            {t("Cancel")}
+          </button>
+          <button
+            type="button"
+            className="danger-button"
+            disabled={removing}
+            onClick={async () => {
+              setRemoving(true);
+              try {
+                if (resource.version !== removalVersion)
+                  throw new Error(
+                    t("Resource changed. Reload before deleting."),
+                  );
+                await onDelete();
+              } catch (e) {
+                setRemovalError(
+                  e instanceof ApiError
+                    ? allocationMessage(e.code, e.message)
+                    : (e as Error).message,
+                );
+              } finally {
+                setRemovalVersion(null);
+                setRemoving(false);
+              }
+            }}
+          >
+            {t("Confirm deletion")}
+          </button>
+        </div>
+      )}
+      {removalError && (
+        <p className="form-error" role="alert">
+          {t(removalError)}
+        </p>
+      )}
+      {(reserved || resource.description) && (
+        <p className="resource-description">
+          {reserved ? t("Managed in the Runtime tab.") : resource.description}
+        </p>
+      )}
+      <dl className="resource-config">
+        {configFields(resource.config).map((field) => (
+          <div key={field.label}>
+            <dt>{t(field.label)}</dt>
+            <dd>{t(field.value)}</dd>
+          </div>
+        ))}
+      </dl>
+      <details className="allocation-details">
+        <summary>{t("Configuration details")}</summary>
+        <p>
+          {t("Resource version")} {resource.version}
+        </p>
+      </details>
+      {observation?.checkedAt && (
+        <p className="resource-observation">
+          {t("Observed at {time}", { time: observation.checkedAt })} ·{" "}
+          {t("Runtime entry")}: {t(factLabels.installed[facts.installed])} ·{" "}
+          {t("Credentials")}: {t(factLabels.credentials[facts.credentials])}
+        </p>
+      )}
+      {custom && issues.length === 0 && (
+        <p className="allocation-hint">
+          {t(
+            "This connection uses its own endpoint and credential reference. It is configured, but a request through it has not been verified.",
+          )}
+        </p>
+      )}
+      {status === "not_checked" && observation?.checkedAt && !custom && (
+        <p className="allocation-hint">
+          {t("Execution access has not been verified.")}
+        </p>
+      )}
+      {status === "available" && (
+        <p className="allocation-hint">
+          {t(
+            "An execution entry point is available. Model access and usage limits have not been checked.",
+          )}
+        </p>
+      )}
+      {issues.length > 0 && (
+        <ul className="resource-issues">
+          {issues.map((issue) => (
+            <li key={issue}>
+              <AlertCircle size={13} /> {t(issueLabels[issue] ?? issue)}
+            </li>
+          ))}
+        </ul>
+      )}
+      {observation?.error && (
+        <p className="form-error" role="alert">
+          {observation.error}
+        </p>
+      )}
+    </li>
+  );
+}
+
+const factLabels = {
+  installed: {
+    observed: "Observed",
+    missing: "Not installed",
+    unknown: "Not reported",
+  },
+  credentials: {
+    verified: "Verified",
+    missing: "Missing credentials",
+    unknown: "Not reported",
+  },
+} as const;
+
+type ResourceInput = {
+  name: string;
+  description: string;
+  config: ExecutionConfig;
+};
+
+type SharedRoleOption = {
+  value: string;
+  label: string;
+  target: ModelRoleTarget;
+};
+
+function buildSharedRoleOptions(
+  connections: ModelAccess[],
+): SharedRoleOption[] {
+  const options: SharedRoleOption[] = [];
+  for (const c of connections) {
+    if (!c.enabled) continue;
+    const isChatgpt = c.kind === "subscription" && !!c.chatgptAccountId;
+    const isApi =
+      c.kind === "api" &&
+      !!c.credentialEnv &&
+      Object.keys(c.endpoints).length > 0;
+    if (!isChatgpt && !isApi) continue;
+    const firstEndpoint = Object.entries(c.endpoints)[0] as
+      [ConnectionProtocol, string] | undefined;
+    for (const model of c.models) {
+      const target: ModelRoleTarget = isChatgpt
+        ? {
+            model,
+            provider: c.name,
+            protocol: "responses",
+            chatgptAccountId: c.chatgptAccountId!,
+            baseUrl: null,
+            credentialEnv: null,
+          }
+        : {
+            model,
+            provider: c.name,
+            protocol: firstEndpoint![0],
+            baseUrl: firstEndpoint![1],
+            credentialEnv: c.credentialEnv!,
+            chatgptAccountId: null,
+          };
+      options.push({
+        value: `${c.id}::${model}`,
+        label: `${c.name} · ${model}`,
+        target,
+      });
+    }
+  }
+  return options;
+}
+
+function matchRoleOption(
+  target: ModelRoleTarget | null | undefined,
+  options: SharedRoleOption[],
+): string {
+  if (!target?.model) return "";
+  const exact = options.find(
+    (o) =>
+      o.target.model === target.model &&
+      (target.chatgptAccountId
+        ? o.target.chatgptAccountId === target.chatgptAccountId
+        : !o.target.chatgptAccountId &&
+          (!target.baseUrl || o.target.baseUrl === target.baseUrl)),
+  );
+  return exact ? exact.value : `custom::${target.model}`;
+}
+
+function ResourceForm({
+  teamId,
+  resource,
+  onCancel,
+  onSubmit,
+}: {
+  teamId: string;
+  resource: ExecutionResource | null;
+  onCancel: () => void;
+  onSubmit: (input: ResourceInput) => Promise<void>;
+}) {
+  const { t } = useI18n();
+  const harnessOptions = useHarnessCatalog((error) =>
+    setSaveError(error.message),
+  );
+  const config = resource?.config;
+  const formRef = useRef<HTMLFormElement>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    const opener = document.activeElement;
+    const form = formRef.current;
+    form?.scrollIntoView({ block: "start", behavior: "instant" });
+    nameRef.current?.focus({ preventScroll: true });
+    return () => {
+      if (
+        opener instanceof HTMLElement &&
+        opener.isConnected &&
+        form?.contains(document.activeElement)
+      ) {
+        opener.focus();
+      }
+    };
+  }, []);
+  const [secret, setSecret] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState("");
+  const [harness, setHarness] = useState(config?.harness ?? "codex");
+  const [model, setModel] = useState(config?.model ?? "");
+  const [provider, setProvider] = useState(config?.provider ?? "");
+  const [baseUrl, setBaseUrl] = useState(config?.baseUrl ?? "");
+  const [credentialEnv, setCredentialEnv] = useState(
+    config?.credentialEnv ?? "",
+  );
+  const [effort, setEffort] = useState(config?.effort ?? "");
+  const [maxOutputTokens, setMaxOutputTokens] = useState(
+    config?.maxOutputTokens?.toString() ?? "",
+  );
+  const [contextWindowTokens, setContextWindowTokens] = useState(
+    config?.contextWindowTokens?.toString() ?? "",
+  );
+  const [access, setAccess] = useState<"read-only" | "workspace-write">(
+    config?.access ?? "read-only",
+  );
+  const [permissionPreset, setPermissionPreset] =
+    useState<MemberPermissionPreset>(
+      config ? currentMemberPreset(config) : "read-only",
+    );
+  const [protocol, setProtocol] = useState(config?.protocol ?? "");
+  const [thinkingFormat, setThinkingFormat] = useState(
+    config?.thinkingFormat === "qwen",
+  );
+  const [nativeMode, setNativeMode] = useState<HarnessNativeMode>(
+    config?.nativeMode ?? "full",
+  );
+  const [subagentTarget, setSubagentTarget] = useState<ModelRoleTarget | null>(
+    config?.roleModels?.subagent ?? null,
+  );
+  const [utilityTarget, setUtilityTarget] = useState<ModelRoleTarget | null>(
+    config?.roleModels?.utility ?? null,
+  );
+  const [advancedOpen, setAdvancedOpen] = useState(
+    Boolean(
+      config?.roleModels?.subagent?.model ||
+      config?.roleModels?.utility?.model ||
+      config?.nativeMode === "standard",
+    ),
+  );
+  const [sharedOptions, setSharedOptions] = useState<SharedRoleOption[]>([]);
+  const [name, setName] = useState(resource?.name ?? "");
+  const [description, setDescription] = useState(resource?.description ?? "");
+  const [inspection, setInspection] = useState<HarnessInspection | null>(null);
+  const [inspecting, setInspecting] = useState(false);
+  const [catalogError, setCatalogError] = useState("");
+  const [catalogRevision, refreshCatalog] = useState(0);
+  const [apiMode, setApiMode] = useState(
+    !!(config?.baseUrl || config?.credentialEnv),
+  );
+  const subscriptionMode =
+    (harness === "codex" || hasSubscription(harness)) &&
+    !apiMode &&
+    !baseUrl &&
+    !credentialEnv;
+  const capabilityProfile = resolveModelCapabilityProfile({
+    model: model.trim() || null,
+    baseUrl: baseUrl.trim() || null,
+    protocol: (protocol || null) as ConnectionProtocol | null,
+    chatgptAccountId:
+      !apiMode && harness === config?.harness
+        ? (config?.chatgptAccountId ?? null)
+        : null,
+    thinkingFormat: thinkingFormat ? "qwen" : null,
+  });
+  const supportsFullMode =
+    harnessManifest(harness)?.nativeCapabilities?.supportsFullMode === true;
+  const nativeModeLocked = access === "read-only" || !supportsFullMode;
+  useEffect(() => {
+    let live = true;
+    void api<TeamCapabilities>(
+      `/teams/${encodeURIComponent(teamId)}/capabilities`,
+    )
+      .then((caps) => {
+        if (live) setSharedOptions(buildSharedRoleOptions(caps.connections));
+      })
+      .catch(() => {
+        /* Shared model options stay empty when capabilities are unavailable. */
+      });
+    return () => {
+      live = false;
+    };
+  }, [teamId]);
+  useEffect(() => {
+    let live = true;
+    setInspection(null);
+    setInspecting(true);
+    setCatalogError("");
+    void api<HarnessInspection>(
+      `/harnesses/${encodeURIComponent(harness)}/check`,
+      {},
+    )
+      .then((value) => {
+        if (live) setInspection(value);
+      })
+      .catch((error) => {
+        if (live) setCatalogError(error.message);
+      })
+      .finally(() => {
+        if (live) setInspecting(false);
+      });
+    return () => {
+      live = false;
+    };
+  }, [harness, catalogRevision]);
+  return (
+    <form
+      className="resource-form"
+      ref={formRef}
+      onSubmit={async (event) => {
+        event.preventDefault();
+        if (saving) return;
+        setSaving(true);
+        setSaveError("");
+        try {
+          let reference = credentialEnv.trim() || null;
+          if (!subscriptionMode && secret.trim()) {
+            const result = await api<{ reference: string }>(
+              `/product/teams/${teamId}/credential`,
+              { secret: secret.trim(), purpose: "resource-panel" },
+              "PUT",
+            );
+            reference = result.reference;
+            setCredentialEnv(reference);
+            setSecret("");
+          }
+          const submitted: ResourceInput = {
+            name: name.trim(),
+            description: description.trim(),
+            config: {
+              ...config,
+              permissions: permissionsForAccess(
+                {
+                  harness,
+                  access,
+                  permissions: permissionsForHarness(config, harness),
+                },
+                access,
+              ),
+              harness,
+              model: model.trim() || null,
+              provider: provider.trim() || null,
+              baseUrl: baseUrl.trim() || null,
+              credentialEnv: reference,
+              chatgptAccountId:
+                !apiMode && harness === config?.harness
+                  ? (config?.chatgptAccountId ?? null)
+                  : null,
+              effort: effort.trim() || null,
+              access,
+              protocol: (protocol || null) as ExecutionConfig["protocol"],
+              thinkingFormat: thinkingFormat ? "qwen" : null,
+              roleModels:
+                subagentTarget || utilityTarget
+                  ? {
+                      ...(subagentTarget ? { subagent: subagentTarget } : {}),
+                      ...(utilityTarget ? { utility: utilityTarget } : {}),
+                    }
+                  : undefined,
+              nativeMode: nativeModeLocked ? "standard" : nativeMode,
+              ...(harnessManifest(harness)?.models.outputBudget
+                ? {
+                    contextWindowTokens: contextWindowTokens.trim()
+                      ? Number(contextWindowTokens)
+                      : null,
+                    maxOutputTokens: maxOutputTokens.trim()
+                      ? Number(maxOutputTokens)
+                      : null,
+                  }
+                : { contextWindowTokens: null, maxOutputTokens: null }),
+            },
+          };
+          if (
+            permissionPreset === "read-only" ||
+            permissionPreset === "full-access" ||
+            permissionPreset === "manual" ||
+            permissionPreset === "auto"
+          )
+            submitted.config = await product.resolvePermissionConfiguration(
+              teamId,
+              submitted.config,
+              permissionPreset,
+            );
+          await onSubmit(submitted);
+        } catch (error) {
+          setSaveError((error as Error).message);
+        } finally {
+          setSaving(false);
+        }
+      }}
+    >
+      <h3>{t(resource ? "Edit resource" : "Add resource")}</h3>
+      <div className="form-pair">
+        <label>
+          {t("Name")}
+          <input
+            ref={nameRef}
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            required
+            maxLength={100}
+          />
+        </label>
+        <label>
+          {t("Harness")}
+          <FieldSelect
+            value={harness}
+            onValueChange={(value) => {
+              setHarness(value);
+              setMaxOutputTokens("");
+              setContextWindowTokens("");
+              setModel("");
+              setEffort("");
+              setProvider("");
+              setBaseUrl("");
+              setCredentialEnv("");
+              setSecret("");
+              setProtocol("");
+              setThinkingFormat(false);
+              setApiMode(false);
+            }}
+          >
+            {harnessOptions.map((option) => (
+              <option key={option.id} value={option.id}>
+                {option.label}
+              </option>
+            ))}
+          </FieldSelect>
+        </label>
+      </div>
+      <label>
+        {t("Description")}
+        <input
+          value={description}
+          onChange={(event) => setDescription(event.target.value)}
+          maxLength={2000}
+        />
+      </label>
+      <HarnessInstallation
+        key={harness}
+        harness={harness}
+        onInstalled={() => refreshCatalog((value) => value + 1)}
+      />
+      {(harness === "codex" || hasSubscription(harness)) && (
+        <div
+          className="account-mode"
+          role="group"
+          aria-label={t("Connection method")}
+        >
+          <button
+            type="button"
+            aria-pressed={subscriptionMode}
+            onClick={() => {
+              if (subscriptionMode) return;
+              setApiMode(false);
+              setProvider("");
+              setBaseUrl("");
+              setCredentialEnv("");
+              setProtocol("");
+              setThinkingFormat(false);
+              setModel("");
+              setEffort("");
+            }}
+          >
+            {t("Subscription sign-in")}
+          </button>
+          {
+            <button
+              type="button"
+              aria-pressed={!subscriptionMode}
+              onClick={() => {
+                if (!subscriptionMode) return;
+                setModel("");
+                setEffort("");
+                setApiMode(true);
+              }}
+            >
+              {t("API connection")}
+            </button>
+          }
+        </div>
+      )}
+      <div className="form-pair">
+        <div className="model-field">
+          {t("Model")}
+          <ModelPicker
+            key={harness}
+            value={model || null}
+            models={
+              !subscriptionMode
+                ? model
+                  ? [
+                      {
+                        model,
+                        name: model,
+                        provider: provider || "Custom provider",
+                      },
+                    ]
+                  : []
+                : inspection?.models
+            }
+            onChange={(value) => {
+              setModel(value || "");
+              setEffort("");
+            }}
+            loading={inspecting}
+            error={catalogError}
+          />
+        </div>
+        {!subscriptionMode && (
+          <label>
+            {t("Provider name")}
+            <input
+              value={provider}
+              onChange={(event) => setProvider(event.target.value)}
+              maxLength={100}
+            />
+          </label>
+        )}
+      </div>
+      {subscriptionMode && hasSubscription(harness) && (
+        <HarnessAccount
+          key={"account:" + harness}
+          harness={harness}
+          model={model || null}
+          revision={catalogRevision}
+          onChanged={() => refreshCatalog((v) => v + 1)}
+        />
+      )}
+      <div className="form-pair">
+        {!subscriptionMode && (
+          <label>
+            {t("Protocol")}
+            <FieldSelect
+              value={protocol}
+              onValueChange={(value) => setProtocol(value)}
+            >
+              <option value="">{t("Default")}</option>
+              <option value="responses">Responses</option>
+              <option value="chat-completions">Chat Completions</option>
+              <option value="anthropic-messages">Anthropic Messages</option>
+            </FieldSelect>
+          </label>
+        )}
+        <label>
+          {t("Effort")}
+          {subscriptionMode ? (
+            <FieldSelect
+              value={effort}
+              onValueChange={(value) => setEffort(value)}
+            >
+              <option value="">{t("Default")}</option>
+              {supportedEfforts(inspection, model).map((option) => (
+                <option
+                  key={option.reasoningEffort}
+                  value={option.reasoningEffort}
+                >
+                  {effortLabel(option.reasoningEffort)}
+                </option>
+              ))}
+            </FieldSelect>
+          ) : capabilityProfile.supportedEfforts.length > 0 ? (
+            <FieldSelect
+              value={effort}
+              onValueChange={(value) => setEffort(value)}
+            >
+              <option value="">{t("Default")}</option>
+              {capabilityProfile.supportedEfforts.map((level) => (
+                <option key={level} value={level}>
+                  {effortLabel(level)}
+                </option>
+              ))}
+            </FieldSelect>
+          ) : (
+            <input
+              value={effort}
+              onChange={(event) => setEffort(event.target.value)}
+              maxLength={64}
+            />
+          )}
+          {!subscriptionMode &&
+            harness === "codex" &&
+            !effort &&
+            capabilityProfile.supportsDisableThinking && (
+              <small>
+                {t(
+                  "Without an explicit effort, Codex API access uses None and does not inherit subscription settings.",
+                )}
+              </small>
+            )}
+        </label>
+      </div>
+      {!subscriptionMode && (
+        <>
+          <div className="form-pair">
+            <label>
+              {t("API endpoint")}
+              <input
+                value={baseUrl}
+                onChange={(event) => setBaseUrl(event.target.value)}
+                type="url"
+                placeholder="https://api.openai.com/v1"
+              />
+            </label>
+            <label>
+              {t("Credential reference")}
+              <input
+                value={credentialEnv}
+                onChange={(event) => setCredentialEnv(event.target.value)}
+                placeholder="OPENAI_API_KEY"
+                spellCheck={false}
+              />
+            </label>
+          </div>
+          <label>
+            {t("API key")}
+            <input
+              type="password"
+              autoComplete="new-password"
+              value={secret}
+              onChange={(event) => setSecret(event.target.value)}
+              placeholder={t("Leave blank to keep the saved credential")}
+              minLength={8}
+              maxLength={16000}
+            />
+            <small>
+              {t(
+                "Stored securely on this device. Host can select this connection without seeing its API key.",
+              )}
+            </small>
+          </label>
+        </>
+      )}
+      {harnessManifest(harness)?.models.outputBudget && (
+        <div className="form-pair">
+          <label>
+            {t("Context window tokens")}
+            <input
+              type="number"
+              min={1024}
+              max={2097152}
+              step={1}
+              value={contextWindowTokens}
+              onChange={(event) => setContextWindowTokens(event.target.value)}
+              placeholder="131072"
+            />
+          </label>
+          <label>
+            {t("Maximum output tokens")}
+            <input
+              type="number"
+              min={1}
+              max={131072}
+              step={1}
+              value={maxOutputTokens}
+              onChange={(event) => setMaxOutputTokens(event.target.value)}
+              placeholder="8192"
+            />
+          </label>
+        </div>
+      )}
+      {saveError && (
+        <p className="form-error" role="alert">
+          {t(saveError)}
+        </p>
+      )}
+      <div className="form-pair">
+        <label>
+          {t("Execution permissions")}
+          <MemberPermissionPicker
+            teamId={teamId}
+            harness={harness}
+            sharedModel={subscriptionMode || !!baseUrl.trim()}
+            value={permissionPreset}
+            disabled={saving}
+            onChange={(preset) => {
+              setPermissionPreset(preset as MemberPermissionPreset);
+              setAccess(
+                preset === "read-only" ? "read-only" : "workspace-write",
+              );
+            }}
+          />
+        </label>
+      </div>
+      {harness === "pi" && (
+        <label className="resource-checkbox">
+          <input
+            type="checkbox"
+            checked={thinkingFormat}
+            onChange={(event) => setThinkingFormat(event.target.checked)}
+          />
+          {t("Pi Thinking format (qwen)")}
+        </label>
+      )}
+      <div className="resource-advanced">
+        <button
+          type="button"
+          className="text-button"
+          aria-expanded={advancedOpen}
+          onClick={() => setAdvancedOpen((v) => !v)}
+        >
+          {t("Advanced options")}
+          <ChevronDown size={14} />
+        </button>
+        <Disclosure open={advancedOpen}>
+          <div className="resource-advanced-body">
+            <div className="form-pair">
+              <label>
+                {t("Subagent model")}
+                <FieldSelect
+                  value={matchRoleOption(subagentTarget, sharedOptions)}
+                  onValueChange={(val) => {
+                    if (!val) {
+                      setSubagentTarget(null);
+                      return;
+                    }
+                    const found = sharedOptions.find((o) => o.value === val);
+                    if (found) setSubagentTarget(found.target);
+                  }}
+                >
+                  <option value="">{t("Follow primary model")}</option>
+                  {subagentTarget &&
+                    !sharedOptions.some(
+                      (o) =>
+                        o.value ===
+                        matchRoleOption(subagentTarget, sharedOptions),
+                    ) && (
+                      <option value={`custom::${subagentTarget.model}`}>
+                        {subagentTarget.model}
+                      </option>
+                    )}
+                  {sharedOptions.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </FieldSelect>
+              </label>
+              <label>
+                {t("Utility model")}
+                <FieldSelect
+                  value={matchRoleOption(utilityTarget, sharedOptions)}
+                  onValueChange={(val) => {
+                    if (!val) {
+                      setUtilityTarget(null);
+                      return;
+                    }
+                    const found = sharedOptions.find((o) => o.value === val);
+                    if (found) setUtilityTarget(found.target);
+                  }}
+                >
+                  <option value="">{t("Follow primary model")}</option>
+                  {utilityTarget &&
+                    !sharedOptions.some(
+                      (o) =>
+                        o.value ===
+                        matchRoleOption(utilityTarget, sharedOptions),
+                    ) && (
+                      <option value={`custom::${utilityTarget.model}`}>
+                        {utilityTarget.model}
+                      </option>
+                    )}
+                  {sharedOptions.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </FieldSelect>
+              </label>
+            </div>
+            <label>
+              {t("Native capability mode")}
+              <FieldSelect
+                value={nativeModeLocked ? "standard" : nativeMode}
+                disabled={nativeModeLocked}
+                onValueChange={(val) =>
+                  setNativeMode(val === "standard" ? "standard" : "full")
+                }
+              >
+                <option value="full">
+                  {t("Full (isolated member workspace)")}
+                </option>
+                <option value="standard">{t("Standard")}</option>
+              </FieldSelect>
+              <small>
+                {nativeModeLocked
+                  ? t("Read-only and shared workspaces stay in standard mode.")
+                  : t(
+                      "In isolated member workspaces, enables native subagents and extended tools; publication still checks assigned write paths and review.",
+                    )}
+              </small>
+            </label>
+          </div>
+        </Disclosure>
+      </div>
+      <div className="form-footer">
+        <button type="button" className="secondary-button" onClick={onCancel}>
+          {t("Cancel")}
+        </button>
+        <button className="primary-button" disabled={saving}>
+          {saving ? t("Saving…") : t("Save")}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function downloadJson(value: unknown, name: string) {
+  const blob = new Blob([JSON.stringify(value, null, 2)], {
+    type: "application/json",
+  });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = name;
+  anchor.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function PortablePackagePanel({
+  teamId,
+  resources,
+  onImported,
+}: {
+  teamId: string;
+  resources: ExecutionResource[];
+  onImported: () => Promise<void>;
+}) {
+  const { t } = useI18n();
+  const [text, setText] = useState("");
+  const [preview, setPreview] = useState<PackagePreview | null>(null);
+  const [serverPreview, setServerPreview] =
+    useState<ServerPackagePreview | null>(null);
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [serverNote, setServerNote] = useState("");
+
+  const failure = (e: unknown) =>
+    e instanceof ApiError
+      ? { code: e.code, status: e.status, message: e.message }
+      : { code: "request_failed", status: 0, message: (e as Error).message };
+
+  const exportPackage = async () => {
+    setBusy("export");
+    setError("");
+    setNotice("");
+    setServerNote("");
+    try {
+      const portablePackage = await product.exportPortablePackage(teamId);
+      downloadJson(portablePackage, "teamswarm-execution-resources.json");
+      setNotice("Package exported.");
+    } catch (e) {
+      const result = failure(e);
+      setError(allocationMessage(result.code, result.message));
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const inspect = async (raw: string) => {
+    setError("");
+    setNotice("");
+    setServerNote("");
+    setServerPreview(null);
+    let value: unknown;
+    try {
+      value = JSON.parse(raw);
+    } catch {
+      setPreview(null);
+      setError("The file is not valid JSON.");
+      return;
+    }
+    const local = previewPackage(value, resources);
+    setPreview(local);
+    try {
+      const result = await product.previewPortableImport(teamId, value);
+      setServerPreview(result);
+      setServerNote(result.ok ? t("Server pre-check passed.") : "");
+    } catch (e) {
+      const result = failure(e);
+      setServerNote(
+        `${t("Server pre-check failed.")} ${t(allocationMessage(result.code, result.message))}`,
+      );
+    }
+  };
+
+  const runImport = async () => {
+    let value: unknown;
+    try {
+      value = JSON.parse(text);
+    } catch {
+      setPreview(null);
+      setError("The file is not valid JSON.");
+      return;
+    }
+    // The local check only labels the shape; the server endpoint is authoritative
+    // and reports the real result, so a rejection is never fabricated here.
+    setPreview(previewPackage(value, resources));
+    setBusy("import");
+    setError("");
+    setNotice("");
+    try {
+      await product.importPortablePackage(teamId, value);
+      setNotice("Package imported.");
+      setText("");
+      setPreview(null);
+      setServerPreview(null);
+      setServerNote("");
+      await onImported();
+    } catch (e) {
+      const result = failure(e);
+      setError(allocationMessage(result.code, result.message));
+    } finally {
+      setBusy("");
+    }
+  };
+
+  return (
+    <section className="allocation-section" aria-label={t("Portable package")}>
+      <h3>{t("Portable package")}</h3>
+      <p className="allocation-note">
+        {t(
+          "Versioned JSON with the endpoint, model and Harness combinations. It carries credential references only, never secrets or local paths.",
+        )}
+      </p>
+      <div className="allocation-actions">
+        <button
+          type="button"
+          className="secondary-button"
+          onClick={() => void exportPackage()}
+          disabled={busy === "export"}
+        >
+          {busy === "export" ? (
+            <LoaderCircle size={15} className="spinner" />
+          ) : (
+            <Download size={15} />
+          )}{" "}
+          {t("Export package")}
+        </button>
+        <label className="secondary-button file-button">
+          <Upload size={15} />
+          {t("Choose package file")}
+          <input
+            type="file"
+            accept="application/json,.json"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              if (!file) return;
+              void file
+                .text()
+                .then((content) => {
+                  setText(content);
+                  void inspect(content);
+                })
+                .catch(() => setError("The file could not be read."));
+              event.target.value = "";
+            }}
+          />
+        </label>
+      </div>
+      <label className="package-input">
+        {t("Paste a package to preview")}
+        <textarea
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+          rows={4}
+          spellCheck={false}
+          placeholder='{"format":"teamswarm-execution-resources","version":1,"resources":[],"selections":[]}'
+        />
+      </label>
+      <div className="allocation-actions">
+        <button
+          type="button"
+          className="secondary-button"
+          onClick={() => void inspect(text)}
+          disabled={!text.trim()}
+        >
+          {t("Preview package")}
+        </button>
+        <button
+          type="button"
+          className="primary-button"
+          onClick={() => void runImport()}
+          disabled={!text.trim() || busy === "import"}
+        >
+          {busy === "import" ? (
+            <LoaderCircle size={15} className="spinner" />
+          ) : (
+            <Upload size={15} />
+          )}{" "}
+          {t("Import package")}
+        </button>
+      </div>
+      {serverNote && <p className="allocation-hint">{serverNote}</p>}
+      {preview && (
+        <div className={`package-preview ${preview.ok ? "ok" : "invalid"}`}>
+          <p role="status">
+            {preview.ok ? <Check size={15} /> : <AlertCircle size={15} />}{" "}
+            {preview.ok
+              ? t("Local pre-check passed.")
+              : t("Local pre-check failed.")}
+          </p>
+          {preview.errors.length > 0 && (
+            <ul className="resource-issues">
+              {preview.errors.map((entry, index) => (
+                <li key={`${entry.path}:${index}`}>
+                  <AlertCircle size={13} />{" "}
+                  {t(issueLabels[entry.code] ?? entry.code)} · {entry.path}
+                </li>
+              ))}
+            </ul>
+          )}
+          {preview.plan.length > 0 && (
+            <ul className="package-plan">
+              {preview.plan.map((entry) => (
+                <li key={entry.id}>
+                  {t(entry.kind)} · {entry.id} · {t("Version")} {entry.version}
+                </li>
+              ))}
+            </ul>
+          )}
+          {preview.conflicts.length > 0 && (
+            <p className="form-error" role="alert">
+              <AlertCircle size={14} /> {t("Conflicts")}:{" "}
+              {preview.conflicts
+                .map((entry) => `${t(entry.kind)} ${entry.id}`)
+                .join(", ")}
+            </p>
+          )}
+          <p className="allocation-hint">
+            {t(
+              "All configurations will be checked again before importing. They will only be saved if every check passes.",
+            )}
+          </p>
+        </div>
+      )}
+      {serverPreview && (
+        <div
+          className={`package-preview ${serverPreview.ok && !serverPreview.conflicts.length ? "ok" : "invalid"}`}
+        >
+          <p role="status">
+            {serverPreview.ok && !serverPreview.conflicts.length ? (
+              <Check size={15} />
+            ) : (
+              <AlertCircle size={15} />
+            )}{" "}
+            {serverPreview.ok && !serverPreview.conflicts.length
+              ? t("Server pre-check passed.")
+              : t("Server pre-check rejected the package")}
+          </p>
+          {serverPreview.errors.length > 0 && (
+            <ul className="resource-issues">
+              {serverPreview.errors.map((entry, index) => (
+                <li key={`server-error:${index}`}>
+                  <AlertCircle size={13} /> {entry}
+                </li>
+              ))}
+            </ul>
+          )}
+          {serverPreview.conflicts.length > 0 && (
+            <p className="form-error" role="alert">
+              <AlertCircle size={14} /> {t("Conflicts")}:{" "}
+              {serverPreview.conflicts.map((code) => t(code)).join("、")}
+            </p>
+          )}
+          {serverPreview.plan.length > 0 && (
+            <ul className="package-plan">
+              {serverPreview.plan.map((entry) => (
+                <li key={`server-plan:${entry.id}`}>
+                  {t(entry.action)} · {entry.id} · {t("Version")}{" "}
+                  {entry.fromVersion} → {entry.toVersion}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+      {notice && (
+        <p className="allocation-success" role="status">
+          <Check size={15} /> {t(notice)}
+        </p>
+      )}
+      {error && (
+        <p className="form-error" role="alert">
+          <AlertCircle size={15} /> {t(error)}
+        </p>
+      )}
+    </section>
+  );
+}

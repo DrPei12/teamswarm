@@ -1,10 +1,9 @@
-import { conflict } from "../../errors.js";
-import { apiEffortPolicy } from "@team/contracts/model-effort";
-import type { ExecutionConfig, Harness, HarnessRequest, HarnessResult } from "../types.js";
+import { conflict } from "../../api/errors.js";
+import type { ExecutionConfig, Harness, HarnessRequest, HarnessResult } from "../core/types.js";
 import { codexCommand, codexReviewPermissions, isBoundedReviewSandbox } from "./codex.js";
 import { CodexReviewCommands, codexReviewCommandTool } from "./codex-review-commands.js";
 import { prepareExecutionEnvironment } from "./execution-environment.js";
-import { policyFor } from "./permissions.js";
+import { policyFor, supportsScopedReview } from "./permissions.js";
 
 const nativeReads = ["read", "grep", "find", "ls"];
 const blockedTools = new Set(["team_pi_probe", "team_write_file", "team_edit_file", "team_host_inline_edit"]);
@@ -19,24 +18,19 @@ const additionalReviewAdapters = new Map([
   ["opencode", "OpenCode command reviews require the supported Windows x64 DeepSeek Chat Completions configuration."],
 ]);
 
-export function supportsScopedReview(harness: string, config: ExecutionConfig) {
-  return process.platform === "win32" && harness === config.harness && config.access === "read-only" &&
-    (harness === "pi" || (harness === "claude-code" || harness === "opencode" && process.arch === "x64") && config.protocol === "chat-completions" && Boolean(apiEffortPolicy(config)));
-}
-
 /** Never turn a read-only adjudication into a general native shell when the detached lane is unavailable. */
 export function selectScopedReview(harness: Harness, config: ExecutionConfig, requirements?: HarnessRequest["executionRequirements"]) {
   if (!requirements || !Object.values(requirements).some(Boolean)) return false;
   // These adapters gain a detached lane only for executable evidence. Judgment-only and ordinary work stay native.
   if (additionalReviewAdapters.has(harness.id) && !requirements.nativeCommands) return false;
-  const supported = harness.capabilities.reviewCommands === true && supportsScopedReview(harness.id, config);
+  const supported = supportsScopedReview(harness, config);
   if (!supported && config.access === "read-only" && additionalReviewAdapters.has(harness.id))
     throw conflict("scoped_review_unavailable", `${additionalReviewAdapters.get(harness.id)} Select a supported read-only reviewer for executable checks.`);
   return supported;
 }
 
 export async function executeScopedReview(harness: Harness, request: HarnessRequest): Promise<HarnessResult> {
-  if (!supportsScopedReview(harness.id, request.config) || !request.isolatedWorkspace || !request.verificationDirectory ||
+  if (!supportsScopedReview(harness, request.config) || !request.isolatedWorkspace || !request.verificationDirectory ||
       !request.assertReviewCommand || !request.recordReviewCommand)
     throw conflict("scoped_review_unavailable", "Select an isolated read-only review with a verified Windows command runner.");
 

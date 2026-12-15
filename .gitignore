@@ -1,6 +1,6 @@
 node_modules/
 dist/
-release/
+/release/
 .codex-local/
 .local/
 .test-*/
@@ -19,4 +19,5 @@ test-results/
 Thumbs.db
 apps/desktop/icon.ico
 apps/desktop/icon.png
-teamswarm/src/*.js
+apps/renderer/src/**/*.js
+.claude/settings.local.json

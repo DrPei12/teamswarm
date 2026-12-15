@@ -5,7 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { HarnessRequest, NativeToolScope } from "../types.js";
+import type { HarnessRequest, NativeToolScope } from "../core/types.js";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { deviceEntry } from "./device-tools.js";
 import { stopProcessGroup } from "./owned-process.js";
@@ -184,8 +184,12 @@ function openToolListener() {
   const server = createServer((req, res) => {
     const route = routes.get(req.url ?? "");
     if (route) route(req, res);
-    else { res.writeHead(403); res.end(); }
+    else { res.writeHead(403, { connection: "close" }); res.end(); }
   });
+  // Defense-in-depth alongside Connection: close: prevent Node's default 5s
+  // keepAliveTimeout from racing with Rust reqwest/hyper (Codex MCP) connection pools.
+  server.keepAliveTimeout = 120_000;
+  server.headersTimeout = 125_000;
   const origin = new Promise<string>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", () => {
@@ -207,6 +211,14 @@ export const teamReadTools = new Set([
   "team_state", "team_directory", "team_directory_detail", "team_context_index", "team_context_read",
   "team_project_context", "team_read_work", "team_read_exchange", "team_read_artifact", "team_read_artifacts",
   "team_read_file", "team_list_files", "team_pending_permissions",
+]);
+
+/** Root-only settlement tools that subagents across every Harness are forbidden from invoking (ADR-005 Redline #7). */
+export const rootSettlementTools = new Set([
+  "team_submit_result",
+  "team_yield",
+  "team_save_handoff_memo",
+  "team_accept_work",
 ]);
 
 const toolListeners = new Map<string, ReturnType<typeof openToolListener>>();
@@ -255,7 +267,7 @@ export async function toolEndpoint(harness: string) {
   const toolPath = `/mcp/${randomUUID()}`;
   const permissionPath = `/permission/${randomUUID()}`;
   const denied: RequestListener = (_req, res) => {
-    res.writeHead(403);
+    res.writeHead(403, { connection: "close" });
     res.end();
   };
   listener.routes.set(toolPath, denied);
@@ -282,7 +294,10 @@ export async function toolEndpoint(harness: string) {
     const handle: RequestListener = (req, res) => {
       const send = (status: number, body?: unknown) => {
         if (res.destroyed || res.writableEnded) return;
-        res.writeHead(status, { "content-type": "application/json" });
+        // Close loopback MCP connections after each JSON-RPC exchange so HTTP/1.1
+        // clients like Codex's reqwest/hyper never reuse half-closed pooled sockets
+        // across multi-second LLM thinking pauses.
+        res.writeHead(status, { "content-type": "application/json", connection: "close" });
         res.end(body === undefined ? undefined : JSON.stringify(body));
       };
       if (

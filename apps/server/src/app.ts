@@ -6,13 +6,13 @@ import path from 'node:path';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import type { TeamSettings } from '@team/contracts';
-import { badRequest, ServiceError } from './errors.js';
-import { TeamStore } from './store.js';
-import { TeamRuntime } from './runtime/engine.js';
-import { runtimeRoutes } from './runtime/routes.js';
-import { productRoutes } from './product.js';
-import type { Harness } from './runtime/types.js';
-import type { ResourceSampling } from './runtime/resources.js';
+import { badRequest, ServiceError } from './api/errors.js';
+import { TeamStore } from './storage/store.js';
+import { TeamRuntime } from './runtime/core/engine.js';
+import { runtimeRoutes } from './api/routes.js';
+import { productRoutes } from './product/product.js';
+import type { Harness } from './runtime/core/types.js';
+import type { ResourceSampling } from './runtime/scheduling/resources.js';
 
 const DEFAULT_API_PORT = 4318;
 const DEFAULT_WEB_PORT = 4317;
@@ -29,6 +29,7 @@ export interface CreateAppOptions {
   harnesses?: Harness[];
   enableNativeHost?: boolean;
   resourceSampling?: ResourceSampling;
+  onShutdown?: () => void;
 }
 
 export interface TeamService {
@@ -50,7 +51,7 @@ function defaultDataDir(): string {
 }
 
 function defaultWebDistDir(): string {
-  return path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../teamswarm/dist');
+  return path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../renderer/dist');
 }
 
 function sendError(response: express.Response, error: ServiceError): void {
@@ -243,6 +244,11 @@ export function createApp(options: CreateAppOptions = {}): TeamService {
     response.cookie(controlCookie, controlToken, cookieOptions);
     response.json({ connected: true });
   });
+  app.post('/api/control/shutdown', (_request, response) => {
+    response.json({ shuttingDown: true });
+    if (options.onShutdown) options.onShutdown();
+    else setTimeout(() => void (closing ??= (async () => { await runtime.close(); store.close(); })()), 25).unref();
+  });
 
   app.get('/api/health', (_request, response) => {
     response.json({ ok: true, service: 'teamswarm', apiVersion: 1, build: productBuild });
@@ -314,7 +320,7 @@ export function createApp(options: CreateAppOptions = {}): TeamService {
       message => { if (runtime.store.settings(teamId)) runtime.store.enqueueHost(teamId, conversationId, message.id, true); },
     );
     if (!result) throw new ServiceError(404, 'not_found', '未找到请求的对话。');
-    const alreadyQueued = runtime.store.list<import('./runtime/types.js').Run>('runs', teamId).some(run => run.sourceMessageId === result.message.id);
+    const alreadyQueued = runtime.store.list<import('./runtime/core/types.js').Run>('runs', teamId).some(run => run.sourceMessageId === result.message.id);
     const work = runtime.store.settings(teamId) && (!result.duplicate || alreadyQueued) ? runtime.enqueue(teamId, conversationId, result.message.id) : undefined;
     response.json({ message: result.message, conversation: store.getConversationDetail(teamId, conversationId)!.conversation, runtime: runtime.summary(teamId), ...(work ? { workId: work.id } : {}) });
   }));

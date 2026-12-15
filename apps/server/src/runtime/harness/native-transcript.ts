@@ -12,7 +12,7 @@ const preview = (value: string) => Buffer.from(value).subarray(0, 65536).toStrin
 export class NativeTranscript {
   private message = "";
   private sequence = 0;
-  private tools = new Map<string, { title: string; kind: TranscriptItem["kind"] }>();
+  private tools = new Map<string, { title: string; toolName: string; kind: TranscriptItem["kind"] }>();
   private acpCommands = new Set<string>();
   private acp = false;
   constructor(private harness: string, private turn: string,
@@ -34,8 +34,8 @@ export class NativeTranscript {
     title = name(title);
     if (!id || command(title)) return; // Canonical command observations own shell activity.
     const kind = /^(write|edit|searchreplace|team_write_file|team_edit_file)$/i.test(title) ? "file" : "tool";
-    this.tools.set(id, { title, kind });
-    this.emit("transcript.item", { id: `${this.turn}:tool:${id}`, kind, title,
+    this.tools.set(id, { title, toolName: title, kind });
+    this.emit("transcript.item", { id: `${this.turn}:tool:${id}`, kind, title, toolName: title,
       text: preview(typeof input === "string" ? input : JSON.stringify(input ?? {})), status: "running" });
   }
   private result(id: string, content: any, failed: boolean) {

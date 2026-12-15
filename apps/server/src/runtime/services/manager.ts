@@ -11,14 +11,14 @@ import type {
   PreviewReadiness,
   ServiceExecutionPolicy,
 } from "@team/contracts/services";
-import type { Member, Run, Work } from "../types.js";
-import type { RuntimeStore } from "../store.js";
-import { badRequest, conflict, notFound } from "../../errors.js";
-import { WorkspaceAccess } from "../workspace-access.js";
+import type { Member, Run, Work } from "../core/types.js";
+import type { RuntimeStore } from "../core/store.js";
+import { badRequest, conflict, notFound } from "../../api/errors.js";
+import { WorkspaceAccess } from "../workspace/workspace-access.js";
 import { JsonRpcPeer } from "../harness/json-rpc-peer.js";
 import { spawnOwned, confirmOwnedExit } from "../harness/owned-process.js";
 import { terminateNative } from "../harness/native-support.js";
-import { processIdentity } from "../process-identity.js";
+import { processIdentity } from "../core/process-identity.js";
 import { NativeServiceLaunch } from "./native-launch.js";
 import { inspectDevelopmentProject } from "./development-project.js";
 

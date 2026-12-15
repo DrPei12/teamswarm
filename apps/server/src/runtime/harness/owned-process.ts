@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { execFile, spawn, type SpawnOptionsWithoutStdio, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync, unlinkSync } from "node:fs";
 import type { Duplex } from "node:stream";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -169,6 +169,52 @@ function supervisorRoot() {
   if (local) return path.join(local, "TeamSwarm", "process-supervisor");
   return path.join(tmpdir(), "teamswarm-process");
 }
+export function isProcessAlive(pid: number): boolean {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ESRCH";
+  }
+  if (process.platform === "linux") {
+    try {
+      const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+      const closeParen = stat.lastIndexOf(")");
+      if (closeParen >= 0) {
+        const state = stat.slice(closeParen + 2).split(" ")[0];
+        if (state === "Z" || state === "X" || state === "x") return false;
+      }
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+function hasLiveLinuxProcessInGroup(pgid: number): boolean {
+  let entries: string[];
+  try {
+    entries = readdirSync("/proc");
+  } catch {
+    return true;
+  }
+  for (const entry of entries) {
+    if (!/^\d+$/.test(entry)) continue;
+    try {
+      const stat = readFileSync(`/proc/${entry}/stat`, "utf8");
+      const closeParen = stat.lastIndexOf(")");
+      if (closeParen < 0) continue;
+      const fields = stat.slice(closeParen + 2).split(" ");
+      const state = fields[0];
+      const procPgrp = Number(fields[2]);
+      if (procPgrp === pgid && state !== "Z" && state !== "X" && state !== "x") {
+        return true;
+      }
+    } catch {
+      // Process exited while scanning /proc.
+    }
+  }
+  return false;
+}
 export async function stopProcessGroup(pid: number): Promise<boolean> {
   if (!Number.isSafeInteger(pid) || pid <= 1) return false;
   if (process.platform === "darwin") {
@@ -188,11 +234,14 @@ export async function stopProcessGroup(pid: number): Promise<boolean> {
     if (code !== "EPERM") return false;
   }
   for (let i = 0; i < 40; i++) {
-    try { process.kill(-pid, 0); }
+    try {
+      process.kill(-pid, 0);
+      if (process.platform === "linux" && !hasLiveLinuxProcessInGroup(pid)) return true;
+    }
     catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code === "ESRCH") return true;
-      // Darwin can report EPERM while only unreaped zombies remain in a group.
+      // Darwin/Linux can report EPERM while only unreaped zombies remain in a group.
       // Keep waiting for ESRCH; a permission error alone never confirms exit.
       if (code !== "EPERM") return false;
     }

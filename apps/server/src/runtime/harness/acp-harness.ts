@@ -4,16 +4,17 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import type { HarnessManifest } from '@team/contracts/harness-catalog';
-import type { ExecutionConfig, Harness, HarnessRequest, HarnessResult } from '../types.js';
-import { HarnessTransportError } from '../types.js';
+import type { ExecutionConfig, Harness, HarnessNativeMode, HarnessRequest, HarnessResult, NativeExecutionNode } from '../core/types.js';
+import { HarnessTransportError } from '../core/types.js';
+import { conflict } from '../../api/errors.js';
 import { AcpSession } from './opencode-acp.js';
 import { spawnOwned, confirmOwnedExit } from './owned-process.js';
-import { childEnvironment, nativeEntry, nativeHome, toolBridge, terminateNative } from './native-support.js';
+import { childEnvironment, nativeEntry, nativeHome, rootSettlementTools, toolBridge, terminateNative } from './native-support.js';
 import { validateNativePermissions } from './permissions.js';
-import { executionCompatibility } from '../model-routing.js';
+import { effectiveNativeMode, executionCompatibility } from '../models/model-routing.js';
 import { CommandObservations } from './command-observations.js';
 import { sessionStoreScope } from './session-scope.js';
-import { redact } from '../redact.js';
+import { redact } from '../permissions/redact.js';
 import { inspectExecution, type PreflightInput } from './preflight.js';
 import { prepareExecutionEnvironment } from './execution-environment.js';
 import { packageFor } from './device-tools.js';
@@ -21,15 +22,109 @@ import { systemBootTime, rebootConfirmsTermination } from './native-recovery.js'
 import { declaredPermissions } from "./admission.js";
 import { NativeTranscript } from './native-transcript.js';
 
+export interface AcpRoleModelHints {
+  primary: string | null;
+  subagent: string | null;
+  utility: string | null;
+  baseUrl: string | null;
+}
+
 export interface AcpPackageOptions {
   classifyResult?: (result: HarnessResult) => HarnessResult;
   failureUpdate?: (update: Record<string, any>) => string | undefined;
   configureSession?: (request: HarnessRequest, call: (method: string, params: unknown) => Promise<any>, sessionId: string, description: any) => Promise<Record<string, unknown>>;
-  prepare(input: { request: HarnessRequest; home: string; entry: string; env: NodeJS.ProcessEnv; bridge: string }): Promise<{
+  prepare(input: {
+    request: HarnessRequest;
+    home: string;
+    entry: string;
+    env: NodeJS.ProcessEnv;
+    bridge: string;
+    contextWindow?: HarnessRequest["contextWindow"];
+    roleModels: AcpRoleModelHints;
+    nativeMode: HarnessNativeMode;
+  }): Promise<{
     args: string[]; env?: NodeJS.ProcessEnv; sessionParams?: Record<string, unknown>;
   }> | { args: string[]; env?: NodeJS.ProcessEnv; sessionParams?: Record<string, unknown> };
   validateConfig?(config: ExecutionConfig): void;
   allowsSharedWorkspace?(input: PreflightInput): boolean;
+}
+
+const VALID_ACP_NODE_ID = /^[a-zA-Z0-9_.:-]{1,128}$/;
+
+/** Project ACP subagent/task session updates into unified `Attempt.nativeNodes` (`execution.node`). */
+export function observeAcpSubagentUpdate(
+  update: Record<string, any> | undefined,
+  rootId: string,
+  turnId: string,
+  nodes: Map<string, NativeExecutionNode>,
+  emit: (type: string, data: Record<string, unknown>) => void,
+): void {
+  if (!update || typeof update !== 'object') return;
+  const kind = String(update.sessionUpdate ?? '');
+  const isSubagentUpdate = [
+    'subagent_started',
+    'subagent_update',
+    'subagent_completed',
+    'subagent_failed',
+    'task_started',
+    'task_notification',
+    'task_completed',
+    'agent_spawned',
+    'agent_completed',
+  ].includes(kind);
+  const isSubagentTool =
+    (kind === 'tool_call' || kind === 'tool_call_update') &&
+    (update.kind === 'subagent' ||
+      typeof update.subagentId === 'string' ||
+      typeof update.childSessionId === 'string' ||
+      typeof update.taskId === 'string');
+  if (!isSubagentUpdate && !isSubagentTool) return;
+
+  const rawId =
+    update.childSessionId ??
+    update.subagentId ??
+    update.taskId ??
+    update.agentId ??
+    update.toolCallId;
+  if (typeof rawId !== 'string' || !VALID_ACP_NODE_ID.test(rawId) || rawId === rootId) return;
+
+  const rawParent =
+    typeof update.parentSessionId === 'string' && VALID_ACP_NODE_ID.test(update.parentSessionId)
+      ? update.parentSessionId
+      : rootId;
+  const rawStatus = String(update.status ?? '');
+  let status: NativeExecutionNode['status'];
+  let runtimeClosed = false;
+  if (
+    kind === 'subagent_completed' ||
+    kind === 'task_completed' ||
+    kind === 'agent_completed' ||
+    rawStatus === 'completed' ||
+    rawStatus === 'ok'
+  ) {
+    status = 'completed';
+    runtimeClosed = true;
+  } else if (kind === 'subagent_failed' || rawStatus === 'failed' || rawStatus === 'error') {
+    status = 'failed';
+    runtimeClosed = true;
+  } else if (rawStatus === 'cancelled' || rawStatus === 'stopped' || rawStatus === 'interrupted') {
+    status = 'interrupted';
+    runtimeClosed = true;
+  } else {
+    status = rawStatus === 'pending' ? 'pending' : 'running';
+  }
+
+  const existing = nodes.get(rawId);
+  if (existing && existing.runtimeClosed && !runtimeClosed) return;
+  const next: NativeExecutionNode = {
+    threadId: rawId,
+    parentThreadId: existing?.parentThreadId ?? rawParent,
+    turnId: existing?.turnId ?? `${turnId}:${rawId}`,
+    status,
+    runtimeClosed: runtimeClosed || existing?.runtimeClosed === true,
+  };
+  nodes.set(rawId, next);
+  emit('execution.node', { ...next });
 }
 type OwnedAcp = { resourceId: string; child: ChildProcessWithoutNullStreams; observe: HarnessRequest["onEvent"]; released?: boolean };
 type Active = OwnedAcp & { rpc: AcpSession; done: Promise<HarnessResult>; finish(result: HarnessResult): Promise<void>;
@@ -101,15 +196,46 @@ export class AcpHarness implements Harness {
       if (!existsSync(bindingFile) || readFileSync(bindingFile, 'utf8') !== binding) throw new Error('Session configuration changed; start a new native session.');
     } else writeFileSync(bindingFile, binding, { mode: 0o600 });
     this.opening.add(id);
-    const bridge = await toolBridge(request).catch(error => { this.opening.delete(id); throw error; });
+    const nativeMode = effectiveNativeMode(request, this.manifest);
+    const sourceConfig = request.modelRoute?.sourceConfig ?? request.config;
+    const roleModels: AcpRoleModelHints = {
+      primary: request.config.model ?? null,
+      subagent: sourceConfig.roleModels?.subagent?.model ? 'tsw-subagent' : null,
+      utility: sourceConfig.roleModels?.utility?.model ? 'tsw-utility' : null,
+      baseUrl: request.config.baseUrl ?? null,
+    };
+    const guardedRequest: HarnessRequest = {
+      ...request,
+      onTool: (name, args, callId, signal, scope) => {
+        if (
+          rootSettlementTools.has(name) &&
+          scope &&
+          (scope.parentThreadId || (scope.threadId && scope.sessionId && scope.threadId !== scope.sessionId))
+        ) {
+          throw conflict('permission_denied', `ACP subagent cannot invoke root settlement tool ${name}.`);
+        }
+        return request.onTool(name, args, callId, signal, scope);
+      },
+    };
+    const bridge = await toolBridge(guardedRequest).catch(error => { this.opening.delete(id); throw error; });
     let owner: OwnedAcp | undefined;
     let draining: Promise<void> | undefined;
     const revoke = () => draining ??= Promise.all([bridge.close(), request.modelRoute?.release?.()]).then(() => {});
     const turnId = randomUUID();
     try {
       const entry = nativeEntry(this.id), env = childEnvironment(request);
-      const launch = await this.options.prepare({ request, home, entry, env, bridge: bridge.url });
+      const launch = await this.options.prepare({
+        request,
+        home,
+        entry,
+        env,
+        bridge: bridge.url,
+        contextWindow: request.contextWindow,
+        roleModels,
+        nativeMode,
+      });
       request.onSession(id, { harness: this.id, model: request.config.model, protocol: request.config.protocol, nativeCommands: true, nativePermissions: request.config.permissions ?? null, workspace: request.workspace,
+        nativeMode,
         nativeSession: request.sessionId ? 'inherited' : 'unconfirmed' });
       request.onTurn(turnId);
       const child = await spawnOwned(/\.[cm]?js$/i.test(entry) ? process.execPath : entry, [...(/\.[cm]?js$/i.test(entry) ? [entry] : []), ...launch.args], { cwd: request.workspace, env: launch.env ?? env, windowsHide: true, detached: process.platform !== 'win32' });
@@ -124,6 +250,8 @@ export class AcpHarness implements Harness {
       const emit = (type: string, data: Record<string, unknown>) => request.onEvent({ type, data: redact(data, request.config.credentialEnv) });
       const observations = new CommandObservations(this.id, path.join(home, turnId, 'commands'), emit, 'acp');
       const transcript = new NativeTranscript(this.id, turnId, emit);
+      const acpNodes = new Map<string, NativeExecutionNode>();
+      let rootNativeSessionId: string | undefined;
       let terminal: HarnessResult | undefined, settle!: (result: HarnessResult) => void;
       const done = new Promise<HarnessResult>(resolve => { settle = resolve; });
       let finishing = false, sessionSeen = false, nativeFailure: string | undefined;
@@ -139,6 +267,17 @@ export class AcpHarness implements Harness {
         let stopped = await confirmOwnedExit(child);
         if (!stopped) stopped = await terminateNative(child);
         if (!stopped) stopped = await confirmOwnedExit(child);
+        for (const node of acpNodes.values()) {
+          if (node.runtimeClosed) continue;
+          node.runtimeClosed = stopped;
+          node.status =
+            stopped && result.status === 'interrupted'
+              ? 'interrupted'
+              : result.status === 'completed'
+                ? 'completed'
+                : 'unknown';
+          emit('execution.node', { ...node });
+        }
         if (!stopped) terminal = { ...result, status: 'unknown', error: 'Native process termination could not be confirmed.' };
         if (stopped && request.sessionId && !sessionSeen && result.status !== 'interrupted')
           emit('session.native_unavailable', { harness: this.id });
@@ -152,14 +291,17 @@ export class AcpHarness implements Harness {
         settle(terminal);
       };
       const rpc = new AcpSession(child, request, bridge.url, path.join(home, 'native-session.json'), (event: any) => {
-        if (event.type === 'acp.event')
+        if (event.type === 'acp.event') {
           nativeFailure = this.options.failureUpdate?.(event.event) ?? nativeFailure;
+          observeAcpSubagentUpdate(event.event, rootNativeSessionId ?? id, turnId, acpNodes, emit);
+        }
         observations.observe(event);
         transcript.observe(event);
         emit('native.event', { harness: this.id, ...event });
         if (event.type === 'session') {
           sessionSeen = true;
-          if (this.options.configureSession) request.onSession(id, { harness: this.id, model: event.model, effort: event.effort, nativeSessionId: event.id, nativeCommands: true, nativePermissions: request.config.permissions ?? null });
+          if (typeof event.id === 'string' && event.id) rootNativeSessionId = event.id;
+          if (this.options.configureSession) request.onSession(id, { harness: this.id, model: event.model, effort: event.effort, nativeSessionId: event.id, nativeCommands: true, nativeMode, nativePermissions: request.config.permissions ?? null });
           emit('native.session', { id: event.id });
           emit('session.native', { harness: this.id, nativeSessionId: event.id });
         }

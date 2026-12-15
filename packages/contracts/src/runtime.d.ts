@@ -1,5 +1,5 @@
 import type { ContextWindowPlan } from "./context-window";
-import type { AttemptExecutionSnapshot, ResourceSelection } from "./allocation.js";
+import type { AllocationDecisionRecord, AttemptExecutionSnapshot, ResourceSelection } from "./allocation.js";
 
 export type Access = "read-only" | "workspace-write";
 export type BuiltinNativePermissions =
@@ -44,6 +44,19 @@ export interface ExecutionApproval {
   questions?: NativeQuestion[];
 }
 export type NativePermissions = { harness: string; [option: string]: unknown };
+export type ModelRole = "primary" | "subagent" | "utility";
+export type HarnessNativeMode = "standard" | "full";
+export interface ModelRoleTarget {
+  model: string;
+  provider?: string | null;
+  protocol?: "responses" | "chat-completions" | "anthropic-messages" | null;
+  baseUrl?: string | null;
+  credentialEnv?: string | null;
+  chatgptAccountId?: string | null;
+  effort?: string | null;
+  maxOutputTokens?: number | null;
+  contextWindowTokens?: number | null;
+}
 export interface ExecutionConfig {
   /** Harness-native semantics; model selection does not replace this policy. */
   permissions?: NativePermissions;
@@ -57,13 +70,17 @@ export interface ExecutionConfig {
   effort: string | null;
   access: Access;
   protocol?: "responses" | "chat-completions" | "anthropic-messages" | null;
-  /** Explicit provider wire convention; currently supported by Pi chat completions. */
+  /** Explicit provider wire convention; maps smoothly to ModelCapabilityProfile. */
   thinkingFormat?: "qwen" | null;
-  /** Explicit Pi/OpenCode completion ceiling, including provider reasoning tokens. */
+  /** Explicit completion ceiling, including provider reasoning tokens. */
   maxOutputTokens?: number | null;
-  /** Model context metadata for Pi/OpenCode; does not enlarge provider limits. */
+  /** Model context metadata; does not enlarge provider limits. */
   contextWindowTokens?: number | null;
   nativeReadProbes?: boolean;
+  /** Optional subagent & utility model slots; missing slots fall back utility -> subagent -> primary. */
+  roleModels?: Partial<Record<"subagent" | "utility", ModelRoleTarget | null>>;
+  /** Harness native capability tier; only isolated private writable workspaces may run in "full" mode. */
+  nativeMode?: HarnessNativeMode;
 }
 export type SessionLongevityMode = "standard" | "high-efficiency";
 
@@ -107,6 +124,8 @@ export interface Member {
   /** Member default resource; seeds a future Attempt only when the task has none. */
   selection?: ResourceSelection;
   selectionSource?: "runtime" | "resource-panel";
+  /** Structured allocation decision recorded when this member was created. */
+  allocationDecision?: AllocationDecisionRecord;
   /** Optimistic revision for member-default allocation updates. */
   allocationVersion?: number;
   /** Host defaults are branch-scoped and affect future Attempts only.
@@ -181,6 +200,10 @@ export type WorkStatus =
   | "rejected"
   | "superseded";
 export interface Run {
+  /** This request is assigned to Native Host alone, including retries. */
+  hostOnly?: boolean;
+  /** User explicitly redirected the active solo turn, with its own request identity. */
+  adjustedFrom?:{runId:string;workId:string;attemptId:string};
   followUpFingerprint?: string;
   id: string;
   teamId: string;
@@ -189,7 +212,7 @@ export interface Run {
   requirementId: string;
   policyVersion: string;
   settings: RuntimeSettings;
-  state: "active" | "paused" | "completed" | "failed";
+  state: "active" | "paused" | "completed" | "failed" | "superseded";
   createdAt: string;
   pausedWorkIds?: string[];
   /** Existing responsibilities explicitly carrying this user request; ownership is unchanged. */
@@ -241,6 +264,9 @@ export interface PublicationRetentionPreview {
   files: { path: string; version: "candidate" | "base" | "changed" | "missing" }[];
 }
 export interface Work {
+  /** Durable per-work replacement chosen after a verified provider fault. */
+  providerFailover?: { count: number; resourceId: string; resourceVersion: number; access?: ExecutionConfig["access"] };
+  retryConfig?: ExecutionConfig;
   skillMounts?: SkillMount[];
   mcpMounts?: McpMount[];
   selectionSource?: "runtime" | "resource-panel";
@@ -331,6 +357,10 @@ export interface Work {
   continuation?: WorkContinuation;
   /** Task resource choice; pins this Work and always wins over the member default. */
   selection?: ResourceSelection;
+  /** Structured allocation decision recorded at delegation/review time. */
+  allocationDecision?: AllocationDecisionRecord;
+  /** Explicit non-overlapping read partitions assigned for partitioned_corpus breadth work. */
+  readPartitions?: string[];
   /** Project-relative files (or directories ending in /) owned by this responsibility. */
   writePaths?: string[];
   /** Retains the native write grant of work created before scoped file ownership. */
@@ -425,6 +455,13 @@ export interface ModelRequestReceipt {
   nativeProtocol: string;
   protocol: string;
   model: string | null;
+  role?: "primary" | "subagent" | "utility";
+  requestedModel?: string | null;
+  targetModel?: string | null;
+  rawBytes?: number;
+  compressedBytes?: number;
+  prunedReasoningCount?: number;
+  queueWaitMs?: number;
   effort: string | null;
   effortParameter: string | null;
   effortParameterValue?: string | null;
@@ -705,6 +742,16 @@ export interface HarnessRequest {
   /** Internal per-attempt authority for isolated production work; not a member preference. */
   piSubspaces?: PiSubspaceExecution;
   priorToolReads?: (turnIds: string[]) => { id: string; turnId: string; toolId: string; sha256: string }[];
+  priorInlineEdits?: (turnIds: string[]) => {
+    planId: string;
+    attemptId: string;
+    turnId: string | null;
+    callId: string | null;
+    associatedReadCallIds: string[];
+    files: { path: string; beforeSha256: string | null; afterSha256: string; oldBytes: number; newBytes: number }[];
+    inputBytes: number;
+    foldedAtSequence: number | null;
+  }[];
   contextWindow?: ContextWindowPlan;
   onPermission?: (request: NativePermissionRequest, signal?: AbortSignal) => Promise<"allow" | "deny">;
   /** Native tools may work in this private copy; publication still checks ownership. */

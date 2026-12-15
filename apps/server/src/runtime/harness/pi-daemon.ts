@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
-import type { HarnessRequest, HarnessResult, NativeCompactionCheckpoint } from "../types.js";
+import type { HarnessRequest, HarnessResult, NativeCompactionCheckpoint } from "../core/types.js";
 import { confirmOwnedExit } from "./owned-process.js";
 import { terminateNative } from "./native-support.js";
 

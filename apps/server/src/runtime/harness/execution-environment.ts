@@ -1,7 +1,7 @@
 import { mkdirSync, realpathSync, writeFileSync, linkSync, symlinkSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import type { ExecutionRequirements, PreparedExecutionEnvironment } from "../types.js";
+import type { ExecutionRequirements, PreparedExecutionEnvironment } from "../core/types.js";
 
 function directoryPath(directory: string) {
   try { return realpathSync.native(directory); }

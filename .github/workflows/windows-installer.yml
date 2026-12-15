@@ -72,7 +72,7 @@ jobs:
           $candidate = @(Get-ChildItem -LiteralPath (Join-Path $env:RUNNER_TEMP 'candidate') -Filter '*Windows-x64.exe' -Recurse -File)
           $previous = @(Get-ChildItem -LiteralPath (Join-Path $env:RUNNER_TEMP 'previous') -Filter '*Windows-x64.exe' -File)
           if ($candidate.Count -ne 1 -or $previous.Count -ne 1) { throw 'Expected one installer for each version' }
-          node scripts/verify-windows-install.mjs --installer $candidate[0].FullName --previous-installer $previous[0].FullName --previous-tag $env:PREVIOUS_TAG --manifest (Join-Path $candidate[0].DirectoryName 'release-manifest.json') --root (Join-Path $env:RUNNER_TEMP 'TeamSwarm Installer')
+          node scripts/verify/verify-windows-install.mjs --installer $candidate[0].FullName --previous-installer $previous[0].FullName --previous-tag $env:PREVIOUS_TAG --manifest (Join-Path $candidate[0].DirectoryName 'release-manifest.json') --root (Join-Path $env:RUNNER_TEMP 'TeamSwarm Installer')
           if ($LASTEXITCODE) { throw 'Installer checks failed' }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()

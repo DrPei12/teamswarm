@@ -1,6 +1,6 @@
-import { conflict, ServiceError } from "../../errors.js";
-import type { HarnessRequest, NativeActorScope, NativeExecutionNode, NativeToolScope } from "../types.js";
-import { WorkspaceAccess } from "../workspace-access.js";
+import { conflict, ServiceError } from "../../api/errors.js";
+import type { HarnessRequest, NativeActorScope, NativeExecutionNode, NativeToolScope } from "../core/types.js";
+import { WorkspaceAccess } from "../workspace/workspace-access.js";
 import type { ToolCaller } from "./native-support.js";
 
 export const claudeReadProbeAgent = "teamswarm-read-probe";

@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 import { CodexHarness } from "./codex.js";
 import { NativeHarness } from "./native.js";
 import { AntigravityHarness } from "./antigravity.js";
-import type { Harness } from "../types.js";
+import type { Harness } from "../core/types.js";
 import { registerHarnessManifest, type HarnessManifest } from "@team/contracts/harness-catalog";
 import { validateManifest } from "./manifest.js";
 import { contractIssues, evaluatePackage, fileFingerprint, runtimeFingerprint } from "./admission.js";

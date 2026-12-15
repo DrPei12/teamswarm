@@ -13,7 +13,7 @@ import {
   canonicalApiEffort,
 } from "@team/contracts/model-effort";
 import type { ContextWindowPlan } from "@team/contracts/context-window";
-import type { ExecutionConfig } from "../types.js";
+import type { ExecutionConfig } from "../core/types.js";
 import { nativeHome } from "./native-support.js";
 
 export const nativeModelInstructions =
@@ -69,10 +69,12 @@ export function codexModelCatalog(
       ? {
           context_window: window.rawTokens,
           effective_context_window_percent: window.effectivePercent,
-          auto_compact_token_limit: Math.min(
-            window.usableTokens,
-            Math.floor(window.rawTokens * 0.9),
-          ),
+          auto_compact_token_limit:
+            window.autoCompactTokens ??
+            Math.min(
+              window.usableTokens,
+              Math.floor(window.rawTokens * (window.safeAutoCompactRatio ?? 0.9)),
+            ),
           ...(window.modelMaxTokens !== null
             ? { max_context_window: window.modelMaxTokens }
             : {}),

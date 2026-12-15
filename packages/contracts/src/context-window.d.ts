@@ -13,6 +13,8 @@ export interface ContextWindowPlan {
   usableTokens: number;
   modelMaxTokens: number | null;
   effectivePercent: number;
+  safeAutoCompactRatio?: number;
+  autoCompactTokens?: number;
   source: "model" | "native" | "configuration" | "estimate";
   overrideNative: boolean;
 }

@@ -3,7 +3,7 @@ import type {
   ManagedService,
   ServiceSuggestion,
 } from "@team/contracts/services";
-import type { RuntimeStore } from "../store.js";
+import type { RuntimeStore } from "../core/store.js";
 
 export type SuggestionInference = (
   teamId: string,

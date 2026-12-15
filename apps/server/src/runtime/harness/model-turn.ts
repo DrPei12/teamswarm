@@ -1,4 +1,4 @@
-import type { NativeModelTurnProtocol } from "../types.js";
+import type { NativeModelTurnProtocol } from "../core/types.js";
 
 const marker = /^\[teamswarm-turn:([a-f0-9-]{36})\]\n/;
 

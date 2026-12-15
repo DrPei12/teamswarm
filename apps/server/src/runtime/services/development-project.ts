@@ -16,7 +16,7 @@ import {
 import path from "node:path";
 import { watch, type FSWatcher } from "chokidar";
 import type { DevelopmentPreview } from "@team/contracts/services";
-import { windowsRenameBlocked, windowsRenameDelays } from "../prepared-directory.js";
+import { windowsRenameBlocked, windowsRenameDelays } from "../workspace/prepared-directory.js";
 
 const generated = new Set([
   "node_modules",
