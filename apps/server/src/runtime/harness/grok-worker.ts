@@ -2,7 +2,7 @@ import { JsonRpcPeer, JsonRpcResponseError } from "./json-rpc-peer.js";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import path from "node:path";
-import type { ExecutionConfig, HarnessResult } from "../types.js";
+import type { ExecutionConfig, HarnessResult } from "../core/types.js";
 import { grokPermissionOutcome } from "./grok-permissions.js";
 import { productVersion } from "../../version.js";
 

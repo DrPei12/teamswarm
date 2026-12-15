@@ -1,7 +1,7 @@
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { conflict, ServiceError } from "../../errors.js";
-import type { HarnessRequest, NativeActorScope, NativeExecutionNode, NativeToolScope } from "../types.js";
-import { WorkspaceAccess } from "../workspace-access.js";
+import { conflict, ServiceError } from "../../api/errors.js";
+import type { HarnessRequest, NativeActorScope, NativeExecutionNode, NativeToolScope } from "../core/types.js";
+import { WorkspaceAccess } from "../workspace/workspace-access.js";
 
 export const openCodeReadProbeAgent = "teamswarm-read-probe";
 export const openCodeReceiptArgument = "_teamswarmReceipt";

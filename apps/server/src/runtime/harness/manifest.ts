@@ -4,6 +4,31 @@ import type { HarnessManifest } from '@team/contracts/harness-catalog';
 import { harnessManifest } from '@team/contracts/harness-catalog';
 const wire = z.enum(['responses', 'chat-completions', 'anthropic-messages']);
 const object = z.record(z.string(), z.unknown());
+const declaredCapabilitySchema = z.object({
+  key: z.string().min(1).max(64),
+  declared: z.boolean(),
+  platforms: z.array(z.enum(['win32', 'darwin', 'linux'])).min(1).optional(),
+  requiresPermissionPreset: z.array(z.enum(['manual', 'auto', 'full-access'])).min(1).optional(),
+  note: z.string().max(120).optional(),
+}).strict();
+const workbenchProfileSchema = z.object({
+  weightClass: z.enum(['lightweight-sdk', 'standard-cli', 'heavy-cli', 'visual-ide']),
+  senescenceSensitivity: z.enum(['low', 'medium', 'high', 'unknown']),
+  bestFor: z.array(z.string().min(1).max(80)).min(1).max(4),
+  watchouts: z.array(z.string().min(1).max(100)).max(3),
+  distinctiveCapabilities: z.array(declaredCapabilitySchema).max(20),
+}).strict();
+const roleAliasMapSchema = z.object({
+  primary: z.array(z.string().min(1).max(120)).max(16).optional(),
+  subagent: z.array(z.string().min(1).max(120)).max(16).optional(),
+  utility: z.array(z.string().min(1).max(120)).max(16).optional(),
+}).strict();
+const nativeCapabilitiesSchema = z.object({
+  supportsFullMode: z.boolean(),
+  fullModeFeatures: z.array(z.enum(['subagents', 'background_tasks', 'dynamic_workflows', 'custom_extensions', 'multi_model_roles'])).max(10),
+  toolInterception: z.enum(['none', 'batch_review_on_done']).optional(),
+  roleAliases: roleAliasMapSchema.optional(),
+}).strict();
 export const manifestSchema = z.object({
   schemaVersion: z.literal(1), id: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
   name: z.string().min(1).max(100), packageVersion: z.string().min(1).max(100), driver: z.string().min(1).max(100),
@@ -16,6 +41,8 @@ export const manifestSchema = z.object({
     presets: z.object({ 'read-only': object, manual: object, auto: object, 'full-access': object }).strict(),
     automaticReviewer: z.enum(['native', 'teamswarm']),
   }).strict().optional(),
+  workbenchProfile: workbenchProfileSchema.optional(),
+  nativeCapabilities: nativeCapabilitiesSchema.optional(),
   description: z.object({ execution: object, permissions: object, results: object, isolation: object }).strict(),
 }).strict();
 const ajv = new Ajv({ strict: true, allErrors: true, validateFormats: false });

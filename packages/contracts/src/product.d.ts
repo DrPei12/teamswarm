@@ -13,7 +13,7 @@ import type {
   TeamExchangeMessage,
 } from "./runtime";
 export type { ProjectNode, ProjectBranch, ProjectDocument } from "./runtime";
-import type { ResourceSelection } from "./allocation";
+import type { AllocationDecisionRecord, ResourceSelection } from "./allocation";
 export type TeamExecution = {
   host?: { nextContextWindow?: ContextWindowPlan; config: ExecutionConfig; hostProbeConfig?: ExecutionConfig | null; configurationVersion: number; runningConfig?: ExecutionConfig; permissionVersion: number; memberId: string; branchId: string; selection?: ResourceSelection | null; selectionCurrent?: boolean };
   settings: RuntimeSettings | null;
@@ -31,6 +31,9 @@ export type Attachment = {
 };
 export type HostExecution = {
   workId: string;
+  revision?: number;
+  actionable?: boolean;
+  adjusted?: boolean;
   attemptId?: string;
   sourceMessageId: string;
   status: Work["status"];
@@ -64,6 +67,8 @@ export type Chat = {
   teamId: string;
   title: string;
   messages: Message[];
+  /** Current blockers whose originating message is outside the newest page. */
+  olderRecovery?: HostExecution[];
   /** Opaque record ID for fetching the next older message page. */
   historyBefore?: string;
   historyHead?: string | null;
@@ -153,9 +158,12 @@ export type Exchange = {
 };
 export type TranscriptItem = {
   id: string;
+  /** Archived Host operations attached to the later successful reply. */
+  earlierAttemptId?: string;
   nativeThreadId?: string;
   parentThreadId?: string;
   toolName?: string;
+  activityHidden?: boolean;
   kind: "message" | "reasoning" | "command" | "tool" | "file" | "status";
   text: string;
   title?: string;
@@ -175,6 +183,17 @@ export type SessionRotationSummary = {
   checkCount?: number;
   hotPaths?: string[];
 };
+export type ModelReceiptSummary = {
+  role?: "primary" | "subagent" | "utility";
+  targetModel?: string;
+  status: ModelRequestReceipt["status"];
+  compressedBytes?: number;
+  prunedReasoningCount?: number;
+  queueWaitMs?: number;
+  fault?: ModelRequestReceipt["fault"];
+  nativeThreadId?: string;
+  parentThreadId?: string;
+};
 export type ConversationEntry = {
   id: string;
   createdAt: number;
@@ -184,6 +203,7 @@ export type ConversationEntry = {
   text: string;
   status?: string;
   error?: string;
+  infrastructureFault?: ModelRequestReceipt["fault"];
   /** Original failed delivery; retry reuses its existing work instead of resending. */
   retryWorkId?: string;
   publication?: {
@@ -205,6 +225,9 @@ export type ConversationEntry = {
   late?: boolean;
   runtime?: RuntimeConfig;
   sessionRotation?: SessionRotationSummary;
+  allocationDecision?: AllocationDecisionRecord;
+  nativeNodes?: Attempt["nativeNodes"];
+  modelReceipts?: ModelReceiptSummary[];
 };
 export type MemberConversation = {
   workId?: string;
@@ -293,6 +316,7 @@ export type Skill = {
 };
 export type ComposerReference = { id: string; kind: string; label: string; revision?: number; generation?: number };
 export type Draft = {
+  hostOnly?: boolean;
   text: string;
   files: Attachment[];
   skillId?: string;
@@ -324,4 +348,63 @@ export type Workspace = {
   projectNodes?: ProjectNode[];
   projectBranches?: ProjectBranch[];
   projectDocuments?: ProjectDocument[];
+};
+
+export type OverviewSubagentStatus =
+  | "running"
+  | "waiting"
+  | "completed"
+  | "failed"
+  | "interrupted"
+  | "unknown";
+
+export type OverviewSubagent = {
+  id: string;
+  shortId: string;
+  ownerId: string;
+  ownerName: string;
+  ownerKind: "host" | "member";
+  title: string;
+  latestHint: string;
+  status: OverviewSubagentStatus;
+  isFinished: boolean;
+  stepCount: number;
+  toneIndex: number;
+};
+
+export type OverviewMemberSubagents = {
+  memberId: string;
+  memberName: string;
+  runningCount: number;
+  finishedCount: number;
+  items: OverviewSubagent[];
+};
+
+export type WorkspaceChangedFile = {
+  path: string;
+  status: "modified" | "added" | "deleted" | "renamed" | "untracked";
+  additions: number;
+  deletions: number;
+};
+
+export type TeamWorkspaceChanges = {
+  /** Status was unreadable, or file paths are known but line counts are incomplete. */
+  inspection?: "unavailable" | "partial";
+  isGitRepo: boolean;
+  branch?: string;
+  dirtyCount: number;
+  additions: number;
+  deletions: number;
+  files: WorkspaceChangedFile[];
+};
+
+export type TeamOverview = {
+  teamId: string;
+  chatId?: string;
+  generatedAt: string;
+  changes: TeamWorkspaceChanges;
+  deliveryCount: number;
+  artifactCount: number;
+  hostSubagents: OverviewSubagent[];
+  memberGroups: OverviewMemberSubagents[];
 };

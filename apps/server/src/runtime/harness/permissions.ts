@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { apiEffortPolicy } from "@team/contracts/model-effort";
+import type { Harness } from "../core/types.js";
 import type { ExecutionConfig, BuiltinNativePermissions } from "@team/contracts/runtime";
 import { harnessManifest, supportsNativeReadProbes } from "@team/contracts/harness-catalog";
 import { validatePolicy } from "./manifest.js";
@@ -10,6 +12,28 @@ export const nativePermissions = z.object({ harness: z.string().min(1).max(64) }
 /** Typed native adapters retain their own option vocabulary. */
 export function policyFor<T extends BuiltinNativePermissions["harness"]>(config: ExecutionConfig, id: T): Extract<BuiltinNativePermissions, { harness: T }> | undefined {
   return config.permissions?.harness === id ? config.permissions as Extract<BuiltinNativePermissions, { harness: T }> : undefined;
+}
+
+/** Static policy exclusions for the member's own command lane. An independent
+ * review may instead have a detached, read-only command runner. */
+export function nativeCommandRestriction(config: ExecutionConfig): string | undefined {
+  const pi = policyFor(config, "pi");
+  if (pi && !pi.tools.some(tool => tool === "bash" || tool === "powershell"))
+    return "The selected Pi tool registry has no shell tool.";
+  const policy = config.permissions;
+  if ((policy?.harness === "claude-code" || policy?.harness === "grok") && policy.mode === "plan")
+    return "The selected native plan mode does not permit execution.";
+  if (policyFor(config, "opencode")?.permission.bash === "deny")
+    return "The selected OpenCode policy denies Bash.";
+}
+
+/** The review runner is separate from a producer's shell. Use the same
+ * eligibility test for the Host roster, selection and actual dispatch. */
+export function supportsScopedReview(harness: Harness | undefined, config: ExecutionConfig) {
+  if (process.platform !== "win32" || !harness || harness.capabilities.reviewCommands !== true ||
+      harness.id !== config.harness || config.access !== "read-only") return false;
+  return harness.id === "pi" || (harness.id === "claude-code" || harness.id === "opencode" && process.arch === "x64") &&
+    config.protocol === "chat-completions" && Boolean(apiEffortPolicy(config));
 }
 
 export function validateNativePermissions(config: ExecutionConfig) {

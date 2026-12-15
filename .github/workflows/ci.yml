@@ -21,37 +21,37 @@ jobs:
         with:
           node-version: 24.22.0
           cache: npm
-      - run: python -B scripts/rebuild-npm-runtime.py --check
+      - run: python -B scripts/build/rebuild-npm-runtime.py --check
       - run: npm ci --no-audit --no-fund
       - run: npm audit --audit-level=moderate
       - run: npm run release:check
       - run: npm run check
       - run: npm run build
       - run: npm run test:smoke
-      - run: node teamswarm/node_modules/playwright/cli.js install chromium
-      - run: node test/browser/offline-drafts.mjs
-      - run: node test/browser/project-history.mjs
-      - run: node test/browser/host-execution-feedback.mjs
-      - run: node test/browser/native-questions.mjs
-      - run: node test/browser/pending-requests.mjs
-      - run: node test/browser/responsive-questions.mjs
-      - run: node teamswarm/scripts/verify-composer.mjs
-      - run: node teamswarm/scripts/verify-subscription-models.mjs
-      - run: node teamswarm/scripts/verify-frontend-stability.mjs
-      - run: node teamswarm/scripts/verify-files.mjs
+      - run: node apps/renderer/node_modules/playwright/cli.js install chromium
+      - run: node tests/browser/offline-drafts.mjs
+      - run: node tests/browser/project-history.mjs
+      - run: node tests/browser/host-execution-feedback.mjs
+      - run: node tests/browser/native-questions.mjs
+      - run: node tests/browser/pending-requests.mjs
+      - run: node tests/browser/responsive-questions.mjs
+      - run: node apps/renderer/test/verify-composer.mjs
+      - run: node apps/renderer/test/verify-subscription-models.mjs
+      - run: node apps/renderer/test/verify-frontend-stability.mjs
+      - run: node apps/renderer/test/verify-files.mjs
       - run: npm run harness:install -- pi opencode
-      - run: node test/browser/resource-configuration.mjs
-      - run: node test/browser/execution-permissions.mjs
-      - run: node test/browser/paused-resource-settings.mjs
-      - run: node test/browser/appearance.mjs
-      - run: node test/browser/context-window.mjs
-      - run: node test/browser/composer-scroll.mjs
-      - run: node test/browser/sent-images.mjs
-      - run: node test/browser/deepseek-effort.mjs
-      - run: node test/browser/conversation-workspace.mjs
-      - run: node --import tsx test/browser/managed-services.mjs
-      - run: node test/native/opencode-output-budget.mjs
-      - run: node test/native/pi-model-configuration.mjs
+      - run: node tests/browser/resource-configuration.mjs
+      - run: node tests/browser/execution-permissions.mjs
+      - run: node tests/browser/paused-resource-settings.mjs
+      - run: node tests/browser/appearance.mjs
+      - run: node tests/browser/context-window.mjs
+      - run: node tests/browser/composer-scroll.mjs
+      - run: node tests/browser/sent-images.mjs
+      - run: node tests/browser/deepseek-effort.mjs
+      - run: node tests/browser/conversation-workspace.mjs
+      - run: node --import tsx tests/browser/managed-services.mjs
+      - run: node tests/native/opencode-output-budget.mjs
+      - run: node tests/native/pi-model-configuration.mjs
       - name: Upload browser failure evidence
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -59,4 +59,4 @@ jobs:
           name: browser-failure-evidence
           if-no-files-found: ignore
           retention-days: 7
-          path: .local/browser-evidence/
+          path: .local/tests/failures/project-history/

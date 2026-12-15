@@ -19,16 +19,13 @@ export function codexDisplayItem(
       text: item.text ?? "",
       phase: item.phase,
     };
-  if (item.type === "reasoning")
-    return {
-      ...base,
-      kind: "reasoning",
-      text: (item.summary ?? [])
-        .map((part: any) =>
-          typeof part === "string" ? part : (part.text ?? ""),
-        )
-        .join("\n\n"),
-    };
+  if (item.type === "reasoning") {
+    const text = (Array.isArray(item.summary) ? item.summary : [])
+      .map((part: any) => typeof part === "string" ? part : (part?.text ?? ""))
+      .join("\n\n").trim();
+    // A terminal item with no summary also clears any running row with this ID.
+    return { ...base, kind: "reasoning", text };
+  }
   if (item.type === "commandExecution")
     return {
       ...base,
@@ -54,18 +51,19 @@ export function codexDisplayItem(
     const output =
       item.contentItems ?? item.result ?? item.error ?? item.action ?? null;
     const serialized = output == null ? "" : JSON.stringify(output, null, 2);
+    const name = item.type === "webSearch" ? "webSearch" : [item.tool, item.name, item.callName]
+      .find(value => typeof value === "string" && value.trim());
+    const emptyDiscovery = /^(list_mcp_resources|list_mcp_resource_templates)$/.test(name ?? "") &&
+      status === "completed" && [output?.resources, output?.resourceTemplates].some(value => Array.isArray(value) && !value.length);
+    const query = item.type === "webSearch" ? item.query ?? item.action?.query : undefined;
     return {
       ...base,
       kind: "tool",
-      ...(item.type === "mcpToolCall" && item.server === "teamswarm" ? { toolName: item.tool } : {}),
-      title: [
-        item.server,
-        item.tool ?? (item.type === "webSearch" ? "Web search" : "Tool"),
-      ]
-        .filter(Boolean)
-        .join(" / "),
-      text:
+      ...(name ? { toolName: name } : {}),
+      title: [item.server, name ?? "Tool"].filter(Boolean).join(" / "),
+      text: typeof query === "string" ? query.slice(0, 2000) :
         item.arguments == null ? "" : JSON.stringify(item.arguments, null, 2),
+      ...(emptyDiscovery ? { activityHidden: true } : {}),
       output: serialized.slice(0, 65536),
       truncated: serialized.length > 65536,
     };

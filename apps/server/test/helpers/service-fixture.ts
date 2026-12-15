@@ -5,13 +5,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { createServer } from "node:http";
 import { createApp } from "../../src/app.js";
-import { executionConfig } from "../../src/runtime/validation.js";
+import { executionConfig } from "../../src/runtime/core/validation.js";
 import type {
   Harness,
   HarnessRequest,
   Run,
   Work,
-} from "../../src/runtime/types.js";
+} from "../../src/runtime/core/types.js";
 import type { ManagedService } from "@team/contracts/services";
 
 class IdleFixture implements Harness {

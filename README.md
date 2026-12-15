@@ -22,18 +22,14 @@ TeamSwarm runs locally for a single user. Harnesses use the accounts or API conn
 <a id="install"></a>
 ## Install
 
-[TeamSwarm 0.7.0](https://github.com/DrPei12/teamswarm/releases/tag/v0.7.0) includes Electron, Node.js, npm and Codex. Install additional harnesses separately.
+The source version is **TeamSwarm 0.7.5**. Choose an available desktop package from [GitHub Releases](https://github.com/DrPei12/teamswarm/releases). Published binaries may lag the source tag. To use a specific revision, [build it from source](#run-from-source).
 
-- **Windows x64:** [TeamSwarm-0.7.0-Windows-x64.exe](https://github.com/DrPei12/teamswarm/releases/download/v0.7.0/TeamSwarm-0.7.0-Windows-x64.exe)
-- **macOS Apple Silicon:** [TeamSwarm-0.7.0-macOS-arm64.dmg](https://github.com/DrPei12/teamswarm/releases/download/v0.7.0/TeamSwarm-0.7.0-macOS-arm64.dmg) or [TeamSwarm-0.7.0-macOS-arm64.zip](https://github.com/DrPei12/teamswarm/releases/download/v0.7.0/TeamSwarm-0.7.0-macOS-arm64.zip)
-- **Linux x64:** [Build from source](#run-from-source) for AppImage or DEB.
-
-Compare the downloaded file's SHA-256 with the matching entry in [SHA256SUMS.txt](https://github.com/DrPei12/teamswarm/releases/download/v0.7.0/SHA256SUMS.txt). The [release manifest](https://github.com/DrPei12/teamswarm/releases/download/v0.7.0/release-manifest.json) also records the source commit and build fingerprint.
+Desktop packages include Electron, Node.js, npm and Codex. Install other harnesses as needed. Use the EXE on Windows x64, the DMG or ZIP on Apple Silicon, or build an AppImage or DEB on Linux x64. Compare each download against `SHA256SUMS.txt` from the same release.
 
 **Windows:** The installer is unsigned; Windows displays an unknown publisher. See the [Code signing policy](#code-signing-policy).
 
 ```powershell
-Get-FileHash .\TeamSwarm-0.7.0-Windows-x64.exe -Algorithm SHA256
+Get-FileHash .\TeamSwarm-*-Windows-x64.exe -Algorithm SHA256
 ```
 
 Run the installer, then open **TeamSwarm** from the Start menu. Installation is per user. For upgrades, close the application, [back up service data](#data-and-recovery), and run the new installer using the same OS account and installation directory. Updates are installed manually. Uninstalling preserves service data and your project files.
@@ -41,8 +37,8 @@ Run the installer, then open **TeamSwarm** from the Start menu. Installation is 
 **macOS:** Open the DMG and copy **TeamSwarm.app** to Applications, or extract the ZIP and copy the app there. Run the command for the file you downloaded:
 
 ```sh
-shasum -a 256 TeamSwarm-0.7.0-macOS-arm64.dmg
-shasum -a 256 TeamSwarm-0.7.0-macOS-arm64.zip
+shasum -a 256 TeamSwarm-*-macOS-arm64.dmg
+shasum -a 256 TeamSwarm-*-macOS-arm64.zip
 ```
 
 This macOS release has no Developer ID signature or Apple notarization. If macOS blocks its first launch, see [Apple's instructions for approving an individual app](https://support.apple.com/en-gb/102445).
@@ -100,6 +96,14 @@ Deliver updated versions of report.mjs and summary.md.
 Open **Results and reasoning**, open **Current results**, expand a file and use **Version** to select its earlier and current versions. Close and reopen TeamSwarm, return to the same team and ask a read-only question about the work. A compatible harness can resume its native session; otherwise, a new session continues from saved project facts.
 
 **Removed members** in **Collaboration** retains their conversations and work as read-only history. Removed members cannot receive new messages. If a message fails because its execution configuration changed, correct the configuration and retry the original message; the retry preserves its message and work identity.
+
+## Working with the Host alone
+
+Choose a project folder in a new chat, select a direct model through **Continue with ChatGPT** or a supported API connection, then turn on **Host only** beside the project name. The choice stays with the chat. The Host works directly in the project without a Worker.
+
+- Use **Read-only** to find code, trace a call or investigate a failure. File references below the reply open the source in the editor and jump to a line when available.
+- Use **Ask first** to review each proposed change or command before it runs. Commands require a compatible local Codex sandbox on Windows. The project is read-only during each command, temporary storage is writable and the network is disabled.
+- Use **Adjust task** to stop the current turn, cancel outstanding approvals and continue with new instructions. Saved edits stay in the project. If verification fails, retry from the original message. Expand the work activity to inspect earlier attempts.
 
 ## Conversation context
 
@@ -228,14 +232,21 @@ Project files remain in the folders you select. Uninstalling TeamSwarm retains i
 Close the application and service before backup or restore. From a source checkout:
 
 ```sh
-node scripts/data-tools.mjs diagnostics --data-dir "/absolute/data-directory" --output "/absolute/diagnostics.json"
-node scripts/data-tools.mjs backup --data-dir "/absolute/data-directory" --output "/absolute/new-backup-directory"
-node scripts/data-tools.mjs restore --backup "/absolute/backup-directory" --data-dir "/absolute/new-data-directory"
+node scripts/dev/data-tools.mjs diagnostics --data-dir "/absolute/data-directory" --output "/absolute/diagnostics.json"
+node scripts/dev/data-tools.mjs backup --data-dir "/absolute/data-directory" --output "/absolute/new-backup-directory"
+node scripts/dev/data-tools.mjs restore --backup "/absolute/backup-directory" --data-dir "/absolute/new-data-directory"
 ```
 
 Replace the example paths with your own; quote paths containing spaces. Installed packages provide `TeamSwarm-Tools.cmd` on Windows and `TeamSwarm-Tools.sh` on macOS/Linux under `resources/product` (`Contents/Resources/product` inside the Mac app), with the same command arguments.
 
 Diagnostics include build identity, counts, work states and SQLite integrity, omitting conversation bodies, project paths and credential values. Backups contain the service database, attachments and service-owned configuration/session files. Store them privately. Restore verifies file hashes and requires a new directory; set `TEAM_DATA_DIR` to it and inspect the restored team before continuing. Native attempts with uncertain outcomes still require recovery.
+
+## Repository layout
+
+- `apps/desktop` owns Electron and preload scripts. `apps/renderer` contains the interface, organized by feature. `apps/server` runs the local service and agent runtime.
+- `packages/contracts` contains shared contracts and `packages/harnesses` contains extensions. Pinned dependencies live in `vendor` and configuration in `config`.
+- `scripts` groups startup, builds, desktop packaging, releases and verification. Cross-application tests live in `tests` and each app keeps its own tests in `test`.
+- `.local` holds local state and test outputs. Build staging uses `.codex-local` and desktop packages go to `release`.
 
 <a id="run-from-source"></a>
 ## Run from source
@@ -269,7 +280,7 @@ npm run test:smoke
 
 These checks use local fixtures without paid model calls. Build desktop packages on the target operating system and architecture with `npm run desktop:build`, or use `npm run desktop:unpacked` for an unpacked application. Windows installer verification also needs Python 3; use a short checkout path. Linux needs Electron desktop libraries, `tar` and standard build tools; macOS arm64 needs an Apple Silicon Mac.
 
-Builds replace the corresponding `release/win32-x64`, `release/linux-x64` or `release/darwin-arm64` output directory. The release manifest and package inventory record source and file hashes. Runtime downloads are pinned in [config/desktop-runtime.json](https://github.com/DrPei12/teamswarm/blob/main/config/desktop-runtime.json). The bundled npm archive's sources and integrity are recorded in [vendor/npm-runtime.json](https://github.com/DrPei12/teamswarm/blob/main/vendor/npm-runtime.json); verify its reproduction with `python -B scripts/rebuild-npm-runtime.py --check`.
+Builds replace the corresponding `release/win32-x64`, `release/linux-x64` or `release/darwin-arm64` output directory. The release manifest and package inventory record source and file hashes. Runtime downloads are pinned in [config/desktop-runtime.json](https://github.com/DrPei12/teamswarm/blob/main/config/desktop-runtime.json). The bundled npm archive's sources and integrity are recorded in [vendor/npm-runtime.json](https://github.com/DrPei12/teamswarm/blob/main/vendor/npm-runtime.json); verify its reproduction with `python -B scripts/build/rebuild-npm-runtime.py --check`.
 
 <a id="offline-audit"></a>
 ## Offline event audit

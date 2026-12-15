@@ -2,7 +2,7 @@ import { createServer, type ServerResponse } from "node:http";
 import { createInterface } from "node:readline";
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
-import { WorkspaceAccess } from "../workspace-access.js";
+import { WorkspaceAccess } from "../workspace/workspace-access.js";
 
 const types: Record<string, string> = {
   ".html": "text/html; charset=utf-8",

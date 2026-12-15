@@ -1,6 +1,6 @@
 {
   "name": "glob",
-  "version": "14.0.2+teamswarm.1",
+  "version": "14.0.9+teamswarm.1",
   "private": true,
   "main": "index.cjs",
   "types": "index.d.ts",
@@ -14,6 +14,6 @@
   },
   "license": "MIT",
   "dependencies": {
-    "glob-upstream": "npm:glob@14.0.2"
+    "glob-upstream": "npm:glob@14.0.9"
   }
 }

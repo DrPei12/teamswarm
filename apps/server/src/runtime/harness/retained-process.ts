@@ -1,7 +1,7 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
-import type { HarnessRequest } from "../types.js";
+import type { HarnessRequest } from "../core/types.js";
 import { confirmOwnedExit, ownedWindowsExitEvidence, requestOwnedJobStop, sampleWindowsProcesses } from "./owned-process.js";
 import { terminateNative, type toolEndpoint, type ToolCaller } from "./native-support.js";
 

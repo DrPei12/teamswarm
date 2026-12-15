@@ -1,0 +1,558 @@
+/* TeamSwarm Phase 3 — All Sidebars & Right-Side Panels Craft
+   Unifies Left Navigation Sidebar, Right File Preview Workspace, Right Side Chat (/btw),
+   and Detail Drawers (Running Services, Delivery Details, Member Conversation) into one
+   cohesive Linear (Dark) / Claude Desktop (Light) floating split-pane system. */
+
+/* ---------- 1. Left Navigation Sidebar Micro-Polish ---------- */
+.sidebar .workspace-bar {
+  justify-content: space-between;
+}
+.sidebar .workspace-label {
+  min-width: 0;
+}
+.sidebar .workspace-label > span:last-child {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.sidebar .group-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.sidebar .team-heading > .nav-row {
+  font-weight: 580;
+  color: var(--glass-ink);
+}
+.sidebar .team-view-row,
+.sidebar .host-branch-row {
+  border-radius: 11px;
+  min-width: 0;
+}
+.sidebar :is(.team-view-row, .host-branch-row):has(> .nav-row.active) {
+  background: var(--glass-selected);
+  box-shadow:
+    var(--glass-glint),
+    0 1px 3px rgb(23 39 70 / 7%);
+}
+.sidebar :is(.team-view-row, .host-branch-row) > .nav-row.active {
+  background: transparent;
+  box-shadow: none;
+}
+.sidebar .host-branch-row .icon-button,
+.sidebar .team-view-row .icon-button {
+  width: 27px;
+  height: 27px;
+}
+.sidebar .team-views {
+  border-color: var(--glass-outline);
+}
+.sidebar .application-menu-trigger {
+  min-height: 38px;
+  border-radius: 12px;
+}
+.sidebar .navigation {
+  scrollbar-width: thin;
+  scrollbar-color: var(--cds-border) transparent;
+}
+
+.sidebar .host-branch-row .icon-button,
+.sidebar .team-heading .team-more,
+.sidebar .team-view-row .host-branches-toggle,
+.sidebar .team-view-row .icon-button {
+  opacity: 0;
+  transition:
+    opacity var(--cds-dur-snap) ease,
+    background var(--cds-dur-snap) ease,
+    color var(--cds-dur-snap) ease;
+}
+
+.sidebar .host-branch-row:hover .icon-button,
+.sidebar .host-branch-row:focus-within .icon-button,
+.sidebar .host-branch-row .icon-button[aria-expanded="true"],
+.sidebar .team-heading:hover .team-more,
+.sidebar .team-heading:focus-within .team-more,
+.sidebar .team-heading .team-more[aria-expanded="true"],
+.sidebar .team-view-row:hover .host-branches-toggle,
+.sidebar .team-view-row:focus-within .host-branches-toggle,
+.sidebar .team-view-row:hover .icon-button,
+.sidebar .team-view-row:focus-within .icon-button,
+.sidebar .team-view-row .icon-button[aria-expanded="true"] {
+  opacity: 1;
+}
+
+.sidebar .host-branches > li::before,
+.sidebar .host-branches > li::after {
+  border-color: var(--cds-border-subtle);
+}
+
+.sidebar .host-branch-link {
+  font-size: calc(13px * var(--font-scale));
+  color: var(--subtle);
+}
+
+.sidebar .host-branch-link:hover {
+  color: var(--text);
+}
+
+@media (hover: none), (pointer: coarse) {
+  .sidebar .nav-row,
+  .sidebar .sidebar-action,
+  .sidebar .application-menu-trigger {
+    min-height: 44px;
+  }
+  .sidebar .team-collapse,
+  .sidebar .icon-button,
+  .sidebar .team-view-row .host-branches-toggle,
+  .sidebar :is(.host-branch-row, .team-view-row) .icon-button {
+    width: 38px;
+    height: 40px;
+    opacity: 1;
+  }
+  .sidebar .team-heading .team-more {
+    opacity: 1;
+  }
+  .topbar .icon-button {
+    min-width: 36px;
+    min-height: 38px;
+  }
+  .composer-surface > .composer-tray .composer-folder {
+    min-height: 36px;
+  }
+}
+@media (max-width: 760px) {
+  .app-shell .sidebar {
+    background: var(--glass-raised);
+    backdrop-filter: var(--glass-filter);
+    border-radius: 0 18px 18px 0;
+    box-shadow: var(--glass-elevated);
+  }
+  .app-shell .sidebar .workspace-bar {
+    padding-inline: 6px 0;
+  }
+  .app-shell .sidebar .drawer-dismiss {
+    flex: none;
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+  }
+}
+/* Crisp subtle resize handles across left & right panes */
+.detail-resize-handle {
+  width: 8px;
+}
+
+.detail-resize-handle::after {
+  width: 2px;
+  border-radius: 999px;
+  opacity: 0;
+  background: var(--accent);
+  transition: opacity var(--cds-dur-snap) ease;
+}
+
+.detail-resize-handle:hover::after,
+.detail-resize-handle:focus-visible::after,
+html[data-pane-dragging] .detail-resize-handle::after {
+  opacity: 0.75;
+}
+
+/* ---------- 2. Floating Split-Pane Architecture (Desktop) ---------- */
+@media (min-width: 761px) {
+  .workspace-content > .file-workspace:not(.overlay-mode),
+  .workspace-content > .side-question-panel:not([hidden]) {
+    border-inline-start: 0;
+    border-radius: 19px;
+    overflow: hidden;
+    background: var(--glass-work);
+    box-shadow: var(--glass-shadow);
+  }
+}
+/* ---------- 3. Right File Preview Workspace (.file-workspace) ---------- */
+.file-workspace {
+  background: var(--cds-surface-1);
+  border-left: var(--cds-hairline) solid var(--cds-border-subtle);
+}
+
+.file-tabs-header {
+  height: 48px;
+  flex: 0 0 48px;
+  padding: 0 10px;
+  gap: 6px;
+  background: color-mix(in srgb, var(--cds-surface-1) 86%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-bottom: var(--cds-hairline) solid var(--cds-border-subtle);
+}
+
+.file-panel-title {
+  font-size: calc(13px * var(--font-scale));
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--text);
+}
+
+.file-tab {
+  height: 30px;
+  border-radius: 7px;
+  border: 0;
+  color: var(--subtle);
+  transition:
+    background var(--cds-dur-snap) ease,
+    color var(--cds-dur-snap) ease,
+    box-shadow var(--cds-dur-snap) ease;
+}
+
+.file-tab:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.file-tab.selected {
+  background: var(--cds-surface-2);
+  color: var(--text);
+  font-weight: 500;
+  box-shadow: var(--glass-control-shadow);
+}
+
+:root[data-theme="dark"] .file-tab.selected {
+  background: var(--cds-surface-3);
+}
+
+.file-tab-close {
+  opacity: 0.55;
+  border-radius: 5px;
+  transition:
+    opacity var(--cds-dur-fast) ease,
+    background var(--cds-dur-fast) ease;
+}
+
+.file-tab:hover .file-tab-close,
+.file-tab.selected .file-tab-close {
+  opacity: 1;
+}
+
+/* Recessed pill search input instead of legacy bottom-line input */
+.file-search {
+  margin: 12px 12px 6px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--hover);
+  box-shadow: inset 0 0 0 1px var(--cds-border-subtle);
+  transition:
+    background var(--cds-dur-snap) ease,
+    box-shadow var(--cds-dur-snap) ease;
+}
+
+.file-search:focus-within {
+  background: var(--cds-surface-2);
+  box-shadow: var(--glass-active-rim), var(--cds-shadow-md);
+}
+
+.file-search input {
+  padding: 7px 0;
+  font-size: calc(13px * var(--font-scale));
+  border: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  outline: none !important;
+}
+
+.file-directory {
+  padding: 6px 14px;
+  font-size: calc(12px * var(--font-scale));
+  font-family: var(--font-mono);
+  color: var(--subtle);
+}
+
+.file-list {
+  padding: 4px 8px 14px;
+}
+
+.file-entry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  font-size: calc(13px * var(--font-scale));
+  color: var(--secondary);
+  transition:
+    background var(--cds-dur-fast) ease,
+    color var(--cds-dur-fast) ease;
+}
+
+.file-entry:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.file-entry svg {
+  color: var(--subtle);
+  flex-shrink: 0;
+}
+
+.file-entry:hover svg {
+  color: var(--accent-ink);
+}
+
+.file-toolbar {
+  min-height: 40px;
+  padding: 6px 12px;
+  gap: 8px;
+  background: color-mix(in srgb, var(--cds-surface-2) 60%, transparent);
+  border-bottom: var(--cds-hairline) solid var(--cds-border-subtle);
+}
+
+.file-breadcrumb {
+  font-family: var(--font-mono);
+  font-size: calc(12px * var(--font-scale));
+  color: var(--secondary);
+}
+
+.file-view-toggle {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--hover);
+  box-shadow: inset 0 0 0 1px var(--cds-border-subtle);
+}
+
+.file-view-toggle button {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 5px;
+  font-size: calc(12px * var(--font-scale));
+  font-weight: 500;
+}
+
+.file-view-toggle button[aria-pressed="true"] {
+  background: var(--cds-surface-2);
+  color: var(--text);
+  box-shadow: var(--glass-control-shadow);
+}
+
+:root[data-theme="dark"] .file-view-toggle button[aria-pressed="true"] {
+  background: var(--cds-surface-3);
+}
+
+.file-save {
+  padding: 4px 10px;
+  border-radius: 7px;
+  font-size: calc(12px * var(--font-scale));
+  font-weight: 500;
+  background: var(--accent-solid);
+  color: #ffffff;
+}
+
+.file-document {
+  background: var(--cds-surface-1);
+}
+
+.file-markdown {
+  padding: 20px 22px 32px;
+}
+
+.file-status {
+  padding: 6px 12px;
+  font-size: calc(11px * var(--font-scale));
+  font-family: var(--font-mono);
+  color: var(--subtle);
+  background: color-mix(in srgb, var(--cds-surface-2) 55%, transparent);
+  border-top: var(--cds-hairline) solid var(--cds-border-subtle);
+}
+
+.file-empty {
+  color: var(--subtle);
+  font-size: calc(13px * var(--font-scale));
+}
+
+/* ---------- 4. Right Side Chat Panel (/btw — .side-question-panel) ---------- */
+.side-question-panel {
+  background: var(--cds-surface-1);
+  border-inline-start: var(--cds-hairline) solid var(--cds-border-subtle);
+}
+
+.side-question-head {
+  height: 48px;
+  min-height: 48px;
+  padding: 0 10px;
+  gap: 6px;
+  background: color-mix(in srgb, var(--cds-surface-1) 86%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-bottom: var(--cds-hairline) solid var(--cds-border-subtle);
+}
+
+.side-question-tabs {
+  gap: 4px;
+}
+
+.side-question-tab {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  border-radius: 7px;
+  padding-inline: 2px;
+  color: var(--subtle);
+  transition:
+    background var(--cds-dur-snap) ease,
+    color var(--cds-dur-snap) ease,
+    box-shadow var(--cds-dur-snap) ease;
+}
+
+.side-question-tab:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.side-question-tab:has([aria-selected="true"]) {
+  background: var(--cds-surface-2);
+  color: var(--text);
+  font-weight: 500;
+  box-shadow: var(--glass-control-shadow);
+}
+
+:root[data-theme="dark"] .side-question-tab:has([aria-selected="true"]) {
+  background: var(--cds-surface-3);
+}
+
+.side-question-tab-label {
+  font-size: calc(12px * var(--font-scale));
+  padding: 3px 6px;
+}
+
+.side-question-body {
+  padding: 16px 16px 12px;
+  gap: 16px;
+  scrollbar-width: thin;
+}
+
+.side-question-empty {
+  margin: auto;
+  padding: 24px 16px;
+  text-align: center;
+  font-size: calc(13px * var(--font-scale));
+  color: var(--subtle);
+}
+
+.side-question-exchange {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.side-question-user {
+  align-self: flex-end;
+  max-width: 88%;
+  margin: 0;
+  padding: 9px 13px;
+  border-radius: 13px;
+  font-size: calc(14px * var(--font-scale));
+  line-height: 1.5;
+  background: var(--bubble);
+  color: var(--text);
+  box-shadow: var(--glass-control-shadow);
+}
+
+.side-question-notice {
+  margin: 0 12px 6px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-size: calc(12px * var(--font-scale));
+  color: var(--subtle);
+  background: var(--hover);
+  box-shadow: inset 0 0 0 1px var(--cds-border-subtle);
+}
+
+.side-question-form {
+  margin: 8px 12px 12px;
+  padding: 10px 12px 8px;
+  border-radius: 13px;
+  border: 0;
+  background: var(--cds-surface-2);
+  box-shadow: var(--cds-shadow-composer);
+  transition: box-shadow var(--cds-dur-base) var(--cds-ease);
+}
+
+.side-question-form:focus-within {
+  box-shadow: var(--cds-shadow-composer-focus);
+}
+
+.side-question-form textarea {
+  font-size: calc(14px * var(--font-scale));
+  line-height: 1.5;
+}
+
+/* ---------- 5. Detail Drawers (Running Services, Delivery, Member Thread) ---------- */
+.delivery-detail,
+.canvas-detail,
+.conversation-detail {
+  background: var(--cds-surface-1);
+  border-left: var(--cds-hairline) solid var(--cds-border-subtle);
+}
+
+.delivery-detail .detail-content > header,
+.canvas-detail .detail-content > header,
+.conversation-detail .detail-content > header {
+  min-height: 48px;
+  height: 48px;
+  padding: 0 14px;
+  background: color-mix(in srgb, var(--cds-surface-1) 86%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-bottom: var(--cds-hairline) solid var(--cds-border-subtle);
+}
+
+.running-service {
+  border: 0;
+  border-radius: 11px;
+  padding: 12px 14px;
+  background: var(--cds-surface-2);
+  box-shadow: var(--glass-control-shadow);
+}
+
+.running-service .service-state {
+  font-size: calc(11px * var(--font-scale));
+  font-weight: 500;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--hover);
+  box-shadow: inset 0 0 0 1px var(--cds-border-subtle);
+}
+
+.running-service .service-state.state-running {
+  color: var(--success);
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+  box-shadow: inset 0 0 0 1px
+    color-mix(in srgb, var(--success) 28%, transparent);
+}
+
+.running-service .service-stop-button {
+  padding: 4px 10px;
+  border-radius: 7px;
+  font-size: calc(12px * var(--font-scale));
+  background: var(--hover);
+  box-shadow: inset 0 0 0 1px var(--cds-border);
+}
+
+.running-service .service-stop-button:hover:not(:disabled) {
+  background: var(--active);
+  color: var(--text);
+}
+
+/* Ensure .work-area is positioning context for floating .statusbar */
+.work-area {
+  position: relative;
+}
+
+/* Prevent floating statusbar from ever overlapping right split-pane send button */
+.work-area:has(
+    .file-workspace:not(.overlay-mode),
+    .side-question-panel:not([hidden])
+  )
+  > .statusbar {
+  right: auto;
+  left: 14px;
+  bottom: 10px;
+}

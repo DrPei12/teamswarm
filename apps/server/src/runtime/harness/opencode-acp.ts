@@ -1,6 +1,6 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import type { HarnessRequest, HarnessResult } from "../types.js";
+import type { HarnessRequest, HarnessResult } from "../core/types.js";
 import { JsonRpcPeer, JsonRpcResponseError } from "./json-rpc-peer.js";
 
 /** ACP transport; the native Harness keeps its own tools and agent loop. */

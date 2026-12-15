@@ -1,6 +1,6 @@
 {
   "name": "@team/contracts",
-  "version": "0.7.0",
+  "version": "0.7.5",
   "private": true,
   "type": "module",
   "types": "./src/index.d.ts",
@@ -24,6 +24,10 @@
     "./model-effort": {
       "types": "./src/model-effort.d.ts",
       "default": "./src/model-effort.js"
+    },
+    "./model-capabilities": {
+      "types": "./src/model-capabilities.d.ts",
+      "default": "./src/model-capabilities.js"
     },
     "./context-window": {
       "types": "./src/context-window.d.ts",

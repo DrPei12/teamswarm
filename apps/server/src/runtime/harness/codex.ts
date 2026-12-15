@@ -1,4 +1,4 @@
-import { nativeAccess, codexPermissionOptions, withDefaultPermissions } from "../permission-options.js";
+import { nativeAccess, codexPermissionOptions, withDefaultPermissions } from "../permissions/permission-options.js";
 import { conversationInput } from "./conversation-input.js";
 import { productVersion } from "../../version.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -10,19 +10,22 @@ import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
 import { createRequire } from "node:module";
-import type { Harness, HarnessRequest, HarnessResult, NativeActorScope, NativeExecutionNode } from "../types.js";
+import type { Harness, HarnessRequest, HarnessResult, NativeActorScope, NativeExecutionNode } from "../core/types.js";
 import { nativeEnvironment, teamReadTools, toolEndpoint, type ToolCaller, type ToolLease } from "./native-support.js";
-import { HarnessTransportError } from "../types.js";
+import { HarnessTransportError } from "../core/types.js";
 import { codexDisplayItem } from "./codex-items.js";
 import { sessionStoreScope } from "./session-scope.js";
-import { deviceEntry } from "./device-tools.js";
+import { deviceEntry, packageFor } from "./device-tools.js";
 import { inspectExecution, preflight, prepareCodexHome, probeCodexExecution, type PreflightInput } from "./preflight.js";
 import { prepareExecutionEnvironment } from "./execution-environment.js";
-import { contextObservation } from "../context-budget.js";
+import { contextObservation } from "../context/context-budget.js";
 import { readOnlyPermissions, validateNativePermissions, policyFor } from "./permissions.js";
-import { nativeQuestions } from "../native-questions.js";
+import { nativeQuestions } from "../permissions/native-questions.js";
 import { codexDirectCatalogFile, codexModelCatalogFile } from "./codex-model.js";
 import { CodexReviewCommands, codexReviewCommandTool } from "./codex-review-commands.js";
+import { conflict } from "../../api/errors.js";
+import { effectiveNativeMode } from "../models/model-routing.js";
+import { clampModelEffort, resolveModelCapabilityProfile } from "@team/contracts/model-capabilities";
 
 type Obj = Record<string, any>;
 type Pending = {
@@ -166,6 +169,10 @@ function codexLauncherAvailable(entry: string) {
   if (arch !== "arm64" && arch !== "x64") return false;
   const target = arch === "arm64" ? "aarch64-pc-windows-msvc" : "x86_64-pc-windows-msvc";
   const packageRoot = path.dirname(path.dirname(entry));
+  // A bare codex.js in a partial installation can resolve the platform
+  // package from an unrelated ancestor (e.g. a checkout containing TEMP).
+  const owner = packageFor(entry, "@openai/codex");
+  if (!owner || owner.root !== packageRoot || !owner.version) return false;
   const hasBinary = (root: string) => commandFile(path.join(root, "vendor", target, "bin", "codex.exe"));
   try {
     const packageJson = createRequire(entry).resolve(`@openai/codex-win32-${arch}/package.json`);
@@ -1416,6 +1423,8 @@ export class CodexHarness implements Harness {
     const models = await this.rpc("model/list", { limit: 100 });
     return {
       id: this.id,
+      installed: true,
+      available: true,
       capabilities: this.capabilities,
       version: this.initialized.userAgent ?? null,
       authenticated: !!account.account,
@@ -1617,7 +1626,7 @@ export class CodexHarness implements Harness {
           onTool: (name, input, callId, signal, scope) => {
             if (isRootMcpTool(name) &&
                 (!owner || !signal || scope?.threadId !== owner.rootId || scope.parentThreadId))
-              return Promise.reject(new Error("This tool belongs to the current parent execution."));
+              return Promise.reject(conflict("permission_denied", "This tool belongs to the current parent execution."));
             if (name !== codexReviewCommandTool.name) {
               const { signal: _lifetime, ...identity } = (scope ?? {}) as NativeActorScope;
               return request.onTool(name, input, callId, signal, scope && identity);
@@ -1640,9 +1649,23 @@ export class CodexHarness implements Harness {
           request.config.permissions.sandbox === "read-only")
           ? readOnlyPermissions(request.config)
           : request.config;
-      const allowChildren = verificationDirectory
+      const codexMode = effectiveNativeMode(request);
+      const readOnlyRequested = verificationDirectory
         ? isolatedCommands
         : (policyFor(c, "codex")?.sandbox ?? c.access) === "read-only";
+      const allowChildren = verificationDirectory
+        ? isolatedCommands
+        : readOnlyRequested || codexMode === "full";
+      const autoCompactLimit = request.contextWindow
+        ? (request.contextWindow.autoCompactTokens ??
+            Math.min(
+              request.contextWindow.usableTokens,
+              Math.floor(
+                request.contextWindow.rawTokens *
+                  (request.contextWindow.safeAutoCompactRatio ?? 0.9),
+              ),
+            ))
+        : undefined;
       const config: Obj = {
         "features.multi_agent": allowChildren,
         "features.multi_agent_v2": allowChildren,
@@ -1662,10 +1685,7 @@ export class CodexHarness implements Harness {
         ...(request.contextWindow?.overrideNative
           ? {
               model_context_window: request.contextWindow.rawTokens,
-              model_auto_compact_token_limit: Math.min(
-                request.contextWindow.usableTokens,
-                Math.floor(request.contextWindow.rawTokens * 0.9),
-              ),
+              model_auto_compact_token_limit: autoCompactLimit,
             }
           : {}),
       };
@@ -1695,13 +1715,25 @@ export class CodexHarness implements Harness {
         config["features.apps"] = false;
       }
       if (c.baseUrl) {
+        const sourceCfg = request.modelRoute?.sourceConfig ?? c;
         const catalog = codexModelCatalogFile(
-          request.modelRoute?.sourceConfig ?? c,
+          sourceCfg,
           request.contextWindow,
         );
         config.model_catalog_json = catalog.file;
-        // A connection's default must not inherit an unrelated subscription effort.
-        config["model_reasoning_effort"] = c.effort ?? "none";
+        // A connection's default must not inherit an unrelated subscription effort,
+        // and capability profiles clamp unsupported levels (e.g. none -> low for gpt-6.2-sol).
+        const codexProfile = resolveModelCapabilityProfile(sourceCfg);
+        const requestedEffort = c.effort ?? sourceCfg.effort;
+        const resolvedEffort =
+          requestedEffort && codexProfile.supportedEfforts.length > 0
+            ? clampModelEffort(codexProfile, requestedEffort)
+            : requestedEffort;
+        config["model_reasoning_effort"] =
+          resolvedEffort ??
+          (codexProfile.supportsDisableThinking
+            ? "none"
+            : (codexProfile.defaultEffort ?? "low"));
         config["model_reasoning_summary"] = "none";
         config["model_providers.teamswarm"] = {
           name: c.provider ?? "TeamSwarm provider",
@@ -1748,15 +1780,15 @@ export class CodexHarness implements Harness {
         }
         if (catalog) config.model_catalog_json = catalog.file;
       }
+      // The scratch profile scopes native writes; it does not replace the
+      // configured approval policy. Team tools (including scratch preparation)
+      // still need MCP elicitation. Native privilege elevation stays denied.
+      const approvalPolicy = policyFor(verificationDirectory ? request.config : c, "codex")?.approvalPolicy;
       const common = {
         cwd: request.workspace,
         model,
         modelProvider: c.baseUrl ? "teamswarm" : c.provider,
-        approvalPolicy: isolatedCommands
-          ? "on-request"
-          : !verificationDirectory && c.permissions?.harness === "codex"
-            ? policyFor(c, "codex")!.approvalPolicy
-            : "never",
+        approvalPolicy: isolatedCommands ? "on-request" : approvalPolicy ?? "never",
         approvalsReviewer:
           c.access !== "read-only" &&
           !request.workspaceBoundary &&
@@ -1786,7 +1818,7 @@ export class CodexHarness implements Harness {
           (isolatedCommands
             ? "\nUse mcp__teamswarm__team_review_command for executable checks. Supply argv as an executable followed by arguments. Project files are read-only, and scratch and loopback are available through the command environment. Read team_review_evidence for the recorded event ID.\n"
             : verificationDirectory
-            ? `\nIndependent review sandbox: project files are read-only. A prepared execution environment is ready. Run executable checks through this command prefix: ${environment!.commandPrefix.map((p) => "'" + p.replaceAll("'", "''") + "'").join(" ")} (in PowerShell prepend &), followed by the executable and its arguments. For Node checks use ${JSON.stringify(process.execPath)} as the executable. This launcher sets TEMP, TMP and TMPDIR to the granted scratch directory, disables first-run telemetry, and preserves the native sandbox. ${environment!.linkFixtures ? "Real hard-link and directory-link fixtures are available in TEAMSWARM_LINK_FIXTURES (hardlink/peer.md, hardlink/alias.md, junction/linked, outside). They are local to this attempt. If a rerun needs fresh links after a check consumed them, call team_execution_environment and use its returned prefix." : ""} Network access is limited to loopback test services. Do not manually prepare environment variables, create fixture links, change source, or start a second environment.\n`
+            ? `\nThe native shell has read-only project access. ${request.workspaceBoundary?.writePaths?.length ? "Use Team file tools for assigned project edits. Keep temporary verification scripts in scratch." : "Keep the candidate unchanged."} A prepared execution environment is ready. Run executable checks through this command prefix: ${environment!.commandPrefix.map((p) => "'" + p.replaceAll("'", "''") + "'").join(" ")} (in PowerShell prepend &), followed by the executable and its arguments. For Node checks use ${JSON.stringify(process.execPath)} as the executable. This launcher sets TEMP, TMP and TMPDIR to the granted scratch directory, disables first-run telemetry, and preserves the native sandbox. ${environment!.linkFixtures ? "Real hard-link and directory-link fixtures are available in TEAMSWARM_LINK_FIXTURES (hardlink/peer.md, hardlink/alias.md, junction/linked, outside). They are local to this attempt. If a rerun needs fresh links after a check consumed them, call team_execution_environment and use its returned prefix." : ""} Network access is limited to loopback test services. Do not change source through the shell, prepare environment variables, create fixture links or start a second environment.\n`
             : ""),
         ...(request.contextIsolation === "branch"
           ? {
@@ -1901,13 +1933,11 @@ export class CodexHarness implements Harness {
           : {}),
         pid: this.child?.pid,
         userAgent: this.initialized.userAgent,
+        nativeMode: codexMode,
         ...(allowChildren ? { nativeCollaboration: "v2" } : {}),
-        ...(request.contextWindow
+        ...(autoCompactLimit !== undefined
           ? {
-              nativeCompactAt: Math.min(
-                request.contextWindow.usableTokens,
-                Math.floor(request.contextWindow.rawTokens * 0.9),
-              ),
+              nativeCompactAt: autoCompactLimit,
             }
           : {}),
       });
@@ -1931,7 +1961,7 @@ export class CodexHarness implements Harness {
             "Native Codex did not enforce the read-only source and bounded review scratch policy. Configure a supported native sandbox before reviewing.",
         };
       if (
-        allowChildren &&
+        readOnlyRequested &&
         started.sandbox?.type !== "readOnly"
       )
         return {

@@ -1,13 +1,20 @@
-import type { HarnessRequest, NativeExecutionNode, NativeToolScope } from "../types.js";
+import { conflict } from "../../api/errors.js";
+import type { HarnessRequest, NativeExecutionNode, NativeToolScope } from "../core/types.js";
+import { rootSettlementTools, type ToolCaller } from "./native-support.js";
 
 export class DshProbeTree {
-  private active = false;
-  private rootSignal = new AbortController();
-  private nodes = new Map<string, NativeExecutionNode>();
-  private signals = new Map<string, AbortController>();
-  private waiters = new Map<string, Set<() => void>>();
+  protected active = false;
+  protected rootSignal = new AbortController();
+  protected nodes = new Map<string, NativeExecutionNode>();
+  protected signals = new Map<string, AbortController>();
+  protected waiters = new Map<string, Set<() => void>>();
 
-  constructor(private root: string, private turn: string, private publish: HarnessRequest["onEvent"]) {}
+  constructor(
+    protected root: string,
+    protected turn: string,
+    protected publish: HarnessRequest["onEvent"],
+    protected readonly fullMode = false,
+  ) {}
 
   begin() {
     if (this.active || this.rootSignal.signal.aborted) return false;
@@ -47,9 +54,13 @@ export class DshProbeTree {
       return false;
     }
     if (packet.method === "subagent.started") {
-      if (!this.active || data?.parentSessionId !== this.root || typeof data.childSessionId !== "string" ||
+      const parentId = data?.parentSessionId;
+      const validParent =
+        parentId === this.root ||
+        (this.fullMode && typeof parentId === "string" && this.nodes.has(parentId));
+      if (!this.active || !validParent || typeof data.childSessionId !== "string" ||
           !/^[a-f0-9-]{36}$/i.test(data.childSessionId) || data.childSessionId === this.root || this.nodes.has(data.childSessionId)) return true;
-      const node: NativeExecutionNode = { threadId: data.childSessionId, parentThreadId: this.root, status: "pending" };
+      const node: NativeExecutionNode = { threadId: data.childSessionId, parentThreadId: parentId, status: "pending" };
       this.nodes.set(node.threadId, node);
       this.signals.set(node.threadId, new AbortController());
       this.changed(node);
@@ -66,12 +77,18 @@ export class DshProbeTree {
       if (child && event?.type === "turn/end") this.signals.get(child.threadId)?.abort();
       return true;
     }
-    if (packet.method === "subagent.finished" && data?.parentSessionId === this.root) {
+    if (packet.method === "subagent.finished") {
+      const parentId = data?.parentSessionId;
+      const validParent =
+        parentId === this.root ||
+        (this.fullMode && typeof parentId === "string" && this.nodes.has(parentId));
+      if (!validParent) return true;
       const child = this.nodes.get(data.childSessionId);
       if (child && ["pending", "running"].includes(child.status)) {
         this.signals.get(child.threadId)?.abort();
         child.status = data.status === "ok" && data.stopReason === "completed" ? "completed" :
           data.stopReason === "aborted" ? "interrupted" : "failed";
+        if (this.fullMode) child.runtimeClosed = true;
         this.changed(child);
       }
       return true;
@@ -113,6 +130,52 @@ export class DshProbeTree {
     const child = current();
     const active = this.signals.get(id)?.signal;
     if (!this.active || signal.aborted || !active || active.aborted || child?.status !== "running" || !child.turnId) return;
-    return { sessionId: this.root, threadId: child.threadId, turnId: child.turnId, parentThreadId: this.root, signal: active };
+    return { sessionId: this.root, threadId: child.threadId, turnId: child.turnId, parentThreadId: child.parentThreadId ?? this.root, signal: active };
+  }
+}
+
+/**
+ * Full-mode DSH subagent tree tracker (maxDepth <= 2) with root settlement tool isolation (ADR-005 §3.5.3 #4).
+ */
+export class DshNativeTree extends DshProbeTree {
+  constructor(root: string, turn: string, publish: HarnessRequest["onEvent"]) {
+    super(root, turn, publish, true);
+  }
+
+  async resolveTool(caller: ToolCaller, signal: AbortSignal): Promise<(NativeToolScope & { signal?: AbortSignal }) | undefined> {
+    if (!this.active || signal.aborted) return undefined;
+    if (caller.parentThreadId) {
+      const childId = caller.threadId && caller.threadId !== this.root ? caller.threadId : caller.parentThreadId;
+      const child = this.nodes.get(childId);
+      return {
+        sessionId: this.root,
+        threadId: childId,
+        parentThreadId: child?.parentThreadId ?? this.root,
+        turnId: child?.turnId ?? `${childId}:1`,
+        signal: this.signals.get(childId)?.signal ?? this.rootSignal.signal,
+      };
+    }
+    if (caller.threadId && caller.threadId !== this.root) {
+      const resolved = await this.resolve(caller.threadId, signal);
+      if (resolved) return resolved;
+      return {
+        sessionId: this.root,
+        threadId: caller.threadId,
+        parentThreadId: this.root,
+        turnId: `${caller.threadId}:1`,
+        signal: this.rootSignal.signal,
+      };
+    }
+    return { sessionId: this.root, threadId: this.root, turnId: this.turn, signal: this.rootSignal.signal };
+  }
+
+  assertToolAuthorized(name: string, scope?: NativeToolScope): void {
+    if (
+      rootSettlementTools.has(name) &&
+      scope &&
+      (scope.parentThreadId || (scope.threadId && scope.threadId !== this.root))
+    ) {
+      throw conflict("permission_denied", `DSH subagent cannot invoke root settlement tool ${name}.`);
+    }
   }
 }

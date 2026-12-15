@@ -17,8 +17,8 @@ const { spawn } = require("node:child_process");
 const { once } = require("node:events");
 const { installCredentialBridge } = require("./credential-bridge.cjs");
 const platformHelpers = require(app.isPackaged
-  ? path.join(process.resourcesPath, "product/scripts/platform.cjs")
-  : path.resolve(__dirname, "../../scripts/platform.cjs"));
+  ? path.join(process.resourcesPath, "product/scripts/dev/platform.cjs")
+  : path.resolve(__dirname, "../../scripts/dev/platform.cjs"));
 const label = (english, chinese) => app.getLocale().startsWith("zh") ? chinese : english;
 
 app.setName("TeamSwarm");
@@ -150,10 +150,105 @@ async function existingService() {
           incompatible = !clientBuild?.sourceSha256 || identity?.sourceSha256 !== clientBuild.sourceSha256;
         } catch { /* The authenticated service still owns this workspace. */ }
       }
-      return { port: info.port, token: credential.token, credentialStore: info.credentialStore, incompatible };
+      return {
+        port: info.port,
+        token: credential.token,
+        credentialStore: info.credentialStore,
+        incompatible,
+        pid: info.pid,
+        managedBy: typeof info.managedBy === "string" ? info.managedBy : null,
+      };
     }
   } catch {}
   return null;
+}
+function sanitizeDiagnosticLine(line) {
+  return String(line ?? "")
+    .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, "Bearer [redacted]")
+    .replace(/\b(sk-|TEAMSWARM_KEY_[A-Z0-9_]+=)[^\s"']+/g, "$1[redacted]")
+    .trim()
+    .slice(0, 240);
+}
+function appendStartupLog(lines) {
+  try {
+    fs.mkdirSync(userDirectory, { recursive: true });
+    const logFile = path.join(userDirectory, "startup.log");
+    const stamp = new Date().toISOString();
+    const body = lines.map((line) => `[${stamp}] ${sanitizeDiagnosticLine(line)}`).join("\n") + "\n";
+    let existing = "";
+    try {
+      existing = fs.readFileSync(logFile, "utf8");
+      if (existing.length > 24576) existing = existing.slice(-16384);
+    } catch {}
+    fs.writeFileSync(logFile, existing + body, "utf8");
+    return logFile;
+  } catch {
+    return null;
+  }
+}
+async function waitUntilServiceStopped(ms) {
+  const deadline = Date.now() + ms;
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 250));
+    if (!(await existingService())) return true;
+  }
+  return !(await existingService());
+}
+async function verifyTeamSwarmProcess(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  return await new Promise((resolve) => {
+    const cmd = process.platform === "win32"
+      ? path.join(process.env.SystemRoot || "C:\\Windows", "System32/tasklist.exe")
+      : "ps";
+    const args = process.platform === "win32"
+      ? ["/FI", `PID eq ${pid}`, "/FO", "CSV", "/NH"]
+      : ["-p", String(pid), "-o", "comm="];
+    const probe = spawn(cmd, args, { windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
+    const chunks = [];
+    probe.stdout.on("data", (d) => chunks.push(d));
+    probe.on("error", () => resolve(false));
+    probe.on("close", (code) => {
+      if (code !== 0) return resolve(false);
+      const out = Buffer.concat(chunks).toString("utf8").toLowerCase();
+      resolve(/\b(node|teamswarm)(\.exe)?\b/.test(out));
+    });
+  });
+}
+async function terminateStalePid(pid) {
+  if (!(await verifyTeamSwarmProcess(pid))) return false;
+  if (process.platform !== "win32") {
+    try { process.kill(pid, "SIGTERM"); return true; } catch { return false; }
+  }
+  return await new Promise((resolve) => {
+    const killer = spawn(
+      path.join(process.env.SystemRoot || "C:\\Windows", "System32/taskkill.exe"),
+      ["/PID", String(pid), "/T", "/F"],
+      { windowsHide: true, stdio: "ignore" },
+    );
+    killer.once("error", () => resolve(false));
+    killer.once("close", (code) => resolve(code === 0));
+  });
+}
+async function takeOverIncompatibleService(existing) {
+  try {
+    await fetch(`http://127.0.0.1:${existing.port}/api/control/shutdown`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${existing.token}` },
+      signal: AbortSignal.timeout(2000),
+    });
+  } catch {}
+  if (await waitUntilServiceStopped(4500)) return;
+  if (existing.managedBy !== "cli" && Number.isInteger(existing.pid)) {
+    if (await terminateStalePid(existing.pid)) {
+      if (await waitUntilServiceStopped(3500)) return;
+    }
+  }
+  throw new Error(
+    label(
+      "Another TeamSwarm build is using this workspace. Close that service, then reopen TeamSwarm.",
+      "另一个 TeamSwarm 版本正在使用此工作区。请关闭该服务后重新打开 TeamSwarm。",
+    ),
+  );
 }
 async function stopService(child, grace = 15000) {
   if (!child) return;
@@ -213,11 +308,13 @@ async function stopService(child, grace = 15000) {
 async function startService() {
   const existing = await existingService();
   if (existing) {
-    if (existing.incompatible)
-      throw new Error(label("Another TeamSwarm build is using this workspace. Close that service, then reopen TeamSwarm.", "另一个 TeamSwarm 版本正在使用此工作区。请关闭该服务后重新打开 TeamSwarm。"));
-    if (process.platform !== "win32" && existing.credentialStore !== "desktop-keyring")
+    if (existing.incompatible) {
+      await takeOverIncompatibleService(existing);
+    } else if (process.platform !== "win32" && existing.credentialStore !== "desktop-keyring") {
       throw new Error("A TeamSwarm browser service is already using this workspace. Stop that service, then reopen the desktop application to use the system keyring.");
-    return existing;
+    } else {
+      return existing;
+    }
   }
   await stopService(serviceChild, 3000);
   const port = await choosePort();
@@ -248,7 +345,7 @@ async function startService() {
   if (fs.existsSync(codex)) env.TEAM_CODEX_FALLBACK_BIN = codex;
   const child = spawn(
     node,
-    [path.join(productRoot, "scripts/start-product.mjs"), "--no-open"],
+    [path.join(productRoot, "scripts/dev/start-product.mjs"), "--no-open"],
     {
       cwd: productRoot,
       env,
@@ -258,31 +355,75 @@ async function startService() {
   );
   serviceChild = child;
   installCredentialBridge(child, safeStorage);
+  const startupStderr = [];
+  let serviceErrorNote = "";
+  const pushStderr = (chunk) => {
+    for (const rawLine of String(chunk).split(/\r?\n/)) {
+      const cleaned = sanitizeDiagnosticLine(rawLine);
+      if (!cleaned) continue;
+      startupStderr.push(cleaned);
+      if (startupStderr.length > 16) startupStderr.shift();
+    }
+  };
+  child.stderr.on("data", pushStderr);
   child.on("message", message => {
-    if (message?.type === "service-error") console.error(JSON.stringify(message));
+    if (message?.type === "service-error") {
+      console.error(JSON.stringify(message));
+      const detail = [message.origin, message.code, ...(Array.isArray(message.frames) ? message.frames.slice(0, 2) : [])]
+        .filter(Boolean)
+        .join(" | ");
+      if (detail) serviceErrorNote = sanitizeDiagnosticLine(detail);
+    }
   });
   // Do not put model/provider errors or credentials in desktop diagnostics.
   child.stdout.resume();
-  child.stderr.resume();
   let ready;
   try {
     ready = await new Promise((resolve, reject) => {
       const clean = () => {
         clearTimeout(timeout);
-        child.off("error", fail);
-        child.off("exit", fail);
+        child.off("error", onError);
+        child.off("exit", onExit);
         child.off("message", onMessage);
       };
       const timeout = setTimeout(() => {
         clean();
-        reject(new Error("The local service did not start in time."));
-      }, 20000);
-      const fail = () => {
+        const logFile = appendStartupLog([
+          `startup timeout (45000ms) node=${node}`,
+          ...(serviceErrorNote ? [`service-error: ${serviceErrorNote}`] : []),
+          ...startupStderr.map((l) => `stderr: ${l}`),
+        ]);
+        reject(new Error(label(
+          `The local service did not start in time.${serviceErrorNote ? `\n${serviceErrorNote}` : ""}${logFile ? `\nLog: ${logFile}` : ""}`,
+          `本地服务启动超时。${serviceErrorNote ? `\n${serviceErrorNote}` : ""}${logFile ? `\n日志：${logFile}` : ""}`,
+        )));
+      }, 45000);
+      const onError = (err) => {
         clean();
-        reject(new Error("The local service could not start."));
+        const logFile = appendStartupLog([
+          `spawn error: ${err?.message ?? err}`,
+          ...startupStderr.map((l) => `stderr: ${l}`),
+        ]);
+        reject(new Error(label(
+          `The local service process failed to launch (${err?.code ?? err?.message ?? "unknown"}).${logFile ? `\nLog: ${logFile}` : ""}`,
+          `本地服务进程启动失败（${err?.code ?? err?.message ?? "unknown"}）。${logFile ? `\n日志：${logFile}` : ""}`,
+        )));
       };
-      child.once("error", fail);
-      child.once("exit", fail);
+      const onExit = (code, signal) => {
+        clean();
+        const tail = startupStderr.slice(-3).join("\n");
+        const logFile = appendStartupLog([
+          `premature exit code=${code} signal=${signal}`,
+          ...(serviceErrorNote ? [`service-error: ${serviceErrorNote}`] : []),
+          ...startupStderr.map((l) => `stderr: ${l}`),
+        ]);
+        reject(new Error(label(
+          `The local service exited during startup (code=${code ?? "null"}).${serviceErrorNote ? `\n${serviceErrorNote}` : tail ? `\n${tail}` : ""}${logFile ? `\nLog: ${logFile}` : ""}`,
+          `本地服务在启动阶段退出（code=${code ?? "null"}）。${serviceErrorNote ? `\n${serviceErrorNote}` : tail ? `\n${tail}` : ""}${logFile ? `\n日志：${logFile}` : ""}`,
+        )));
+      };
+      child.once("error", onError);
+      child.once("exit", onExit);
       const onMessage = (message) => {
         if (
           message?.type !== "ready" ||
@@ -291,11 +432,15 @@ async function startService() {
         )
           return;
         clean();
+        child.stderr.off("data", pushStderr);
+        child.stderr.resume();
         resolve(message);
       };
       child.on("message", onMessage);
     });
   } catch (error) {
+    child.stderr.off("data", pushStderr);
+    child.stderr.resume();
     await stopService(child, 3000);
     throw error;
   }
@@ -413,7 +558,7 @@ async function createWindow() {
     },
     icon: app.isPackaged
       ? path.join(__dirname, process.platform === "win32" ? "icon.ico" : "icon.png")
-      : path.join(productRoot, "teamswarm/branding", process.platform === "win32" ? "logo.ico" : "logo.png"),
+      : path.join(productRoot, "apps/renderer/branding", process.platform === "win32" ? "logo.ico" : "logo.png"),
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
@@ -523,10 +668,11 @@ ipcMain.on("pending-input", (event, action, key, value) => {
     /^teamswarm\.(?:member-input|work-input|delivery-view):[0-9a-f-]{36}:(?:host:)?[0-9a-f-]{36}$/.test(
       key,
     );
+  const hostInputKey = typeof key === "string" && /^teamswarm\.messages\.pending:[0-9a-f-]{36}:(?:[0-9a-f-]{36}|new)$/.test(key);
   const memberCreateKey = typeof key === "string" && /^teamswarm\.member-create:[0-9a-f-]{36}$/.test(key);
   const harnessPreferenceKey = typeof key === "string" && /^teamswarm:harness-updates:(codex|claude-code|grok|pi|opencode|deepseek-harness)$/.test(key);
   const sideChatKey = typeof key === "string" && /^teamswarm\.side-chats\.v1:[0-9a-f-]{36}:[0-9a-f-]{36}$/.test(key);
-  if (!trustedIPC(event) || (!storageKeys.has(key) && !memberInputKey && !memberCreateKey && !harnessPreferenceKey && !sideChatKey)) {
+  if (!trustedIPC(event) || (!storageKeys.has(key) && !memberInputKey && !hostInputKey && !memberCreateKey && !harnessPreferenceKey && !sideChatKey)) {
     event.returnValue = { error: "Untrusted request." };
     return;
   }
@@ -611,14 +757,28 @@ else {
     }
   });
   app.whenReady().then(async () => {
-    try {
-      connection = await startService();
-      await authenticate();
-      await createWindow();
-      monitorService();
-    } catch (error) {
-      dialog.showErrorBox("TeamSwarm", label("Could not start your workspace.\n", "工作空间无法启动。\n") + error.message);
-      app.quit();
+    while (true) {
+      try {
+        connection = await startService();
+        await authenticate();
+        await createWindow();
+        monitorService();
+        break;
+      } catch (error) {
+        const result = await dialog.showMessageBox({
+          type: "error",
+          title: "TeamSwarm",
+          message: label("Could not start your workspace", "工作空间无法启动"),
+          detail: String(error?.message || error || ""),
+          buttons: [label("Retry", "重试"), label("Quit", "退出")],
+          defaultId: 0,
+          cancelId: 1,
+        });
+        if (result.response !== 0) {
+          app.quit();
+          break;
+        }
+      }
     }
   });
   app.on("window-all-closed", () => app.quit());

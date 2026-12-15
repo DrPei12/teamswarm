@@ -1,0 +1,387 @@
+/* TeamSwarm Design System v2
+   Dual-theme architecture:
+   - Light mode: Claude Desktop editorial warmth (warm alabaster paper, whisper-thin ink hairlines, terracotta accent).
+   - Dark mode: Linear precision obsidian (cool-tinted deep surfaces, 8% specular hairlines, refined indigo accent).
+   Base tokens adapted from Caho1/open-claude-ui c1f923a (MIT). See licenses/open-claude-ui-MIT.txt. */
+:root {
+  /* The shell carries the tint, the reading plane and controls have their own
+     minimum opacity. User-selected paper and sidebar colours remain the base. */
+  --scenic-cool: #a7c9e8;
+  --scenic-mid: #b6b1e8;
+  --scenic-warm: #f6bc9c;
+  --scenic-shine: #fffdfa;
+  --glass-ink: #1b212e;
+  --glass-type: #414c5e;
+  --glass-side: color-mix(in srgb, var(--shell) 62%, transparent);
+  --glass-work: color-mix(in srgb, var(--surface-top) 90%, transparent);
+  --glass-start: color-mix(in srgb, var(--surface-top) 47%, transparent);
+  --glass-bar: color-mix(in srgb, var(--cds-surface-2) 54%, transparent);
+  --glass-floating: color-mix(in srgb, var(--cds-surface-2) 87%, transparent);
+  --glass-raised: color-mix(in srgb, var(--cds-surface-2) 96%, transparent);
+  /* A single translucent white rim follows the surface. Soft shadows
+     separate it from the paper without tracing a second outline. */
+  --glass-edge: rgb(255 255 255 / 88%);
+  --glass-outline: rgb(255 255 255 / 58%);
+  --glass-glint: inset 0 0 0 var(--cds-hairline) var(--glass-outline);
+  --glass-rim: 0 0 0 var(--cds-hairline) var(--glass-outline);
+  --glass-active-rim: 0 0 0 1px var(--glass-edge);
+  --glass-control-shadow: var(--glass-glint), 0 1px 3px rgb(27 38 64 / 7%);
+  --glass-shadow:
+    var(--glass-rim), 0 1px 4px rgb(27 38 64 / 6%),
+    0 6px 20px rgb(41 53 84 / 5%);
+  --glass-elevated:
+    var(--glass-rim), 0 2px 6px rgb(43 54 77 / 6%),
+    0 14px 36px rgb(36 53 83 / 10%);
+  --glass-selected: rgb(255 255 255 / 78%);
+  --glass-track: rgb(37 47 74 / 7%);
+  --glass-filter: blur(18px) saturate(125%);
+  --field-height: 36px;
+  --field-font-size: calc(14px * var(--font-scale));
+  --field-line-height: calc(20px * var(--font-scale));
+  --field-label-gap: 6px;
+  --field-padding-block: 7px;
+  --field-padding-inline: 11px;
+  --field-radius: 8px;
+
+  /* Light Mode Surfaces — Claude Desktop warm paper hierarchy */
+  --cds-surface-0: var(--light-sidebar, #f3f1eb);
+  --cds-surface-1: var(--light-page, #faf9f5);
+  --cds-surface-2: #ffffff;
+  --cds-surface-3: #f5f3ec;
+  --cds-surface-code: #f4f2eb;
+  --cds-surface-code-header: #eeece4;
+
+  /* Light Mode Accent — Refined terracotta clay */
+  --cds-clay: #b84e2c;
+  --cds-clay-hover: #b75433;
+  --cds-brand: #b84e2c;
+
+  /* Light Mode Borders — Whisper-thin warm ink hairlines */
+  --cds-border: rgb(31 28 24 / 9.5%);
+  --cds-border-strong: rgb(31 28 24 / 19%);
+  --cds-border-subtle: rgb(31 28 24 / 5.5%);
+  --cds-top-highlight: inset 0 1px 0 rgb(255 255 255 / 75%);
+  --cds-hairline: 1px;
+
+  /* Radii */
+  --cds-radius-xs: 3px;
+  --cds-radius-sm: 5px;
+  --cds-radius-md: 7px;
+  --cds-radius-lg: 9px;
+  --cds-radius-xl: 12px;
+  --cds-radius-2xl: 16px;
+  --cds-radius-control: 7px;
+  --cds-radius-panel: 11px;
+  --cds-radius-dialog: 14px;
+  --cds-radius-bubble: 16px;
+  --cds-radius-composer: 16px;
+
+  /* Typography & Control Metrics */
+  --composer-font-size: calc(16px * var(--content-scale));
+  --composer-line-height: calc(24px * var(--content-scale));
+  --cds-h-control-xs: 20px;
+  --cds-h-control-sm: 28px;
+  --cds-h-control: 24px;
+  --cds-h-control-lg: 38px;
+  --cds-h-control-nested: 18px;
+  --cds-icon: 15px;
+  --cds-gap-xs: 6px;
+  --cds-gap-sm: 8px;
+  --cds-gap-md: 12px;
+  --cds-gap-lg: 18px;
+  --cds-gap-xl: 28px;
+
+  /* Motion */
+  --cds-ease: cubic-bezier(0.165, 0.84, 0.44, 1);
+  --cds-ease-snap: cubic-bezier(0.32, 0.72, 0, 1);
+  --cds-ease-swift: cubic-bezier(0.16, 1, 0.3, 1);
+  --cds-ease-expand: cubic-bezier(0.19, 1, 0.22, 1);
+  --cds-ease-enter: cubic-bezier(0.22, 1, 0.36, 1);
+  --cds-ease-overshoot: cubic-bezier(0.34, 1.3, 0.64, 1);
+  --cds-dur-fast: 60ms;
+  --cds-dur-snap: 120ms;
+  --cds-dur-base: 150ms;
+  --cds-dur-sheet: 210ms;
+  --cds-dur-slow: 300ms;
+  --cds-scroll-fade-size: 28px;
+  --cds-btn-spring: linear(
+    0,
+    0.2459,
+    0.6526,
+    0.9468,
+    1.0764,
+    1.0915,
+    1.0585,
+    1.0219,
+    0.9993,
+    0.9914,
+    0.9921,
+    0.9957,
+    0.9988,
+    1.0004,
+    1
+  );
+
+  /* Light Mode Shadows — Layered warm ambient elevation */
+  --cds-shadow-popover:
+    var(--glass-rim), 0 10px 30px rgb(26 24 20 / 9%),
+    0 2px 6px rgb(26 24 20 / 4%);
+  --cds-shadow-sm: 0 1px 2px rgb(26 24 20 / 5%);
+  --cds-shadow-md: 0 1px 2px rgb(26 24 20 / 4%), 0 6px 18px rgb(26 24 20 / 6%);
+  --cds-shadow-lg:
+    0 12px 36px rgb(26 24 20 / 12%), 0 2px 8px rgb(26 24 20 / 5%);
+  --cds-focus-shadow: 0 0 0 2px var(--focus);
+  --cds-shadow-composer:
+    var(--glass-glint), 0 1px 3px rgb(26 24 20 / 6%),
+    0 6px 20px rgb(26 24 20 / 5%);
+  --cds-shadow-composer-focus:
+    var(--glass-active-rim), 0 2px 6px rgb(31 44 68 / 10%),
+    0 12px 36px rgb(31 44 68 / 14%);
+
+  /* Semantic Aliases */
+  --shell: var(--cds-surface-0);
+  --surface-top: var(--cds-surface-1);
+  --surface-bottom: var(--cds-surface-1);
+  --panel: var(--cds-surface-2);
+  --text: #1a1917;
+  --secondary: #5c5851;
+  --subtle: #656264;
+  --hover: rgb(31 28 24 / 4.5%);
+  --active: rgb(31 28 24 / 8%);
+  --line: var(--cds-border);
+  --accent: var(--cds-clay);
+  --accent-ink: #a64a2c;
+  --accent-solid: #b84e2c;
+  --accent-wash: rgb(201 100 66 / 9%);
+  --focus: rgb(201 100 66 / 18%);
+  --shadow: var(--cds-shadow-popover);
+  --card-shadow: 0 1px 2px rgb(26 24 20 / 4%), 0 4px 12px rgb(26 24 20 / 3%);
+  --ambient: radial-gradient(
+    ellipse 60% 45% at 50% 0%,
+    rgb(201 100 66 / 4.5%),
+    transparent 70%
+  );
+  --success: #2c6e55;
+  --warning: #8f6419;
+  --danger: #b5454c;
+  --cds-status-idle: #9c978f;
+  --cds-status-running: #5b74b8;
+  --cds-status-waiting: #b08f54;
+  --cds-status-done: #4f866a;
+  --cds-status-error: var(--danger);
+  --cds-message-measure: 85%;
+  --cds-message-inset: 4px;
+  --cds-message-inset-stop: clamp(0px, (100% - 384px) * 0.175, 56px);
+  --ease-out: var(--cds-ease);
+  --bubble: #f0eee7;
+  --graph-bg: var(--cds-surface-0);
+  --graph-line: #bcbab2;
+  --graph-dot: #dcdad2;
+  --graph-selected: var(--accent);
+
+  /* Syntax Highlighting — Warm Editorial Light */
+  --syn-keyword: #a23b22;
+  --syn-string: #27694b;
+  --syn-comment: #8c867c;
+  --syn-number: #a85a19;
+  --syn-func: #385199;
+  --syn-type: #7c3f8a;
+  --syn-attr: #8b5523;
+  --syn-punct: #767067;
+  --syn-add: #216b46;
+  --syn-del: #b53a43;
+
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --scenic-cool: #213959;
+  --scenic-mid: #3b3f73;
+  --scenic-warm: #5e393d;
+  --scenic-shine: #445579;
+  --glass-ink: #f2f5ff;
+  --glass-type: #d0d7e5;
+  --glass-start: color-mix(in srgb, var(--surface-top) 59%, transparent);
+  --glass-bar: color-mix(in srgb, var(--cds-surface-2) 63%, transparent);
+  --glass-edge: rgb(255 255 255 / 24%);
+  --glass-outline: rgb(255 255 255 / 11%);
+  --glass-control-shadow: var(--glass-glint), 0 1px 3px rgb(0 0 0 / 15%);
+  --glass-shadow: var(--glass-rim), 0 8px 24px rgb(0 0 0 / 17%);
+  --glass-elevated: var(--glass-rim), 0 16px 44px rgb(0 0 0 / 29%);
+  --glass-selected: rgb(183 203 255 / 15%);
+  --glass-track: rgb(0 0 0 / 20%);
+  /* Dark Mode Surfaces — Linear precision obsidian */
+  --cds-surface-0: #0a0b0e;
+  --cds-surface-1: #0f1115;
+  --cds-surface-2: #151820;
+  --cds-surface-3: #1c202a;
+  --cds-surface-code: #12151c;
+  --cds-surface-code-header: #171b24;
+
+  /* Dark Mode Accent — Linear refined indigo */
+  --cds-clay: #7c86ff;
+  --cds-clay-hover: #6c77f7;
+  --cds-brand: #5e6ad2;
+  --accent: #7c86ff;
+  --accent-solid: #5e6ad2;
+  --accent-ink: #a5adff;
+  --accent-wash: rgb(94 106 210 / 15%);
+  --focus: rgb(124 134 255 / 22%);
+
+  /* Dark Mode Borders — Hairline cool-white + subtle top specular sheen */
+  --cds-border: rgb(226 232 255 / 8%);
+  --cds-border-strong: rgb(226 232 255 / 16%);
+  --cds-border-subtle: rgb(226 232 255 / 4.5%);
+  --cds-top-highlight: inset 0 1px 0 rgb(255 255 255 / 5.5%);
+
+  /* Dark Mode Shadows */
+  --cds-shadow-popover:
+    var(--glass-rim), 0 14px 40px rgb(0 0 0 / 55%), 0 2px 8px rgb(0 0 0 / 35%);
+  --cds-shadow-composer: var(--glass-glint), 0 8px 28px rgb(0 0 0 / 34%);
+  --cds-shadow-composer-focus:
+    var(--glass-active-rim), 0 12px 36px rgb(0 0 0 / 46%);
+  --cds-shadow-sm: 0 1px 2px rgb(0 0 0 / 30%);
+  --cds-shadow-md: 0 2px 6px rgb(0 0 0 / 28%), 0 8px 22px rgb(0 0 0 / 32%);
+  --cds-shadow-lg: 0 16px 44px rgb(0 0 0 / 52%), 0 2px 8px rgb(0 0 0 / 30%);
+
+  /* Dark Mode Text & States */
+  --text: #f0f2f6;
+  --secondary: #9ca3b2;
+  --subtle: #a0a9bd;
+  --hover: rgb(226 232 255 / 4.5%);
+  --active: rgb(226 232 255 / 8.5%);
+  --bubble: #191d27;
+  --card-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 4.5%), 0 4px 16px rgb(0 0 0 / 28%);
+  --ambient: radial-gradient(
+    ellipse 55% 40% at 50% 0%,
+    rgb(94 106 210 / 9%),
+    transparent 70%
+  );
+  --success: #6ee7b7;
+  --warning: #e5c07b;
+  --danger: #f28b94;
+  --cds-status-idle: #646b7a;
+  --cds-status-running: #8298ff;
+  --cds-status-waiting: #e5c07b;
+  --cds-status-done: #6ee7b7;
+  --cds-status-error: var(--danger);
+  --graph-dot: #262b38;
+  --graph-line: #4d5568;
+
+  /* Syntax Highlighting — Linear Obsidian Dark */
+  --syn-keyword: #b49cff;
+  --syn-string: #7cd4a8;
+  --syn-comment: #666e80;
+  --syn-number: #f0a875;
+  --syn-func: #7bb7ff;
+  --syn-type: #6ed4d4;
+  --syn-attr: #d5b8ff;
+  --syn-punct: #838c9e;
+  --syn-add: #6ee7b7;
+  --syn-del: #fca5a5;
+
+  color-scheme: dark;
+}
+
+@media (min-resolution: 2dppx) {
+  :root {
+    --cds-hairline: 0.5px;
+  }
+}
+
+:root[data-theme="dark"][data-dark-preset="oled"] {
+  --cds-surface-0: #000000;
+  --cds-surface-1: #050507;
+  --cds-surface-2: #0c0d11;
+  --cds-surface-3: #14161d;
+  --cds-surface-code: #090a0e;
+  --cds-surface-code-header: #101218;
+  --bubble: #11131a;
+  --cds-border: rgb(226 232 255 / 9%);
+  --cds-border-strong: rgb(226 232 255 / 18%);
+  --cds-border-subtle: rgb(226 232 255 / 5%);
+}
+
+:root[data-theme="dark"][data-dark-preset="slate"] {
+  --cds-surface-0: #11151d;
+  --cds-surface-1: #171c26;
+  --cds-surface-2: #1f2634;
+  --cds-surface-3: #273041;
+  --cds-surface-code: #141923;
+  --cds-surface-code-header: #1b2230;
+  --bubble: #232b3a;
+  --cds-border: rgb(218 228 255 / 10%);
+  --cds-border-strong: rgb(218 228 255 / 20%);
+  --cds-border-subtle: rgb(218 228 255 / 6%);
+}
+
+:root:lang(zh),
+:root:lang(zh-CN) {
+  --base-font-conversation: var(--base-font-ui);
+}
+
+/* The same controls remain usable when compositing or colour is limited. */
+@media (prefers-reduced-transparency: reduce),
+  (prefers-contrast: more),
+  (forced-colors: active) {
+  :root,
+  :root[data-theme="dark"] {
+    --glass-side: var(--shell);
+    --glass-work: var(--surface-top);
+    --glass-start: var(--surface-top);
+    --glass-bar: var(--panel);
+    --glass-floating: var(--panel);
+    --glass-raised: var(--panel);
+    --glass-selected: var(--active);
+    --glass-filter: none;
+    --glass-outline: var(--cds-border-strong);
+    --glass-edge: var(--secondary);
+  }
+  .app-shell .workspace-backdrop,
+  .startup .workspace-backdrop {
+    display: none;
+  }
+}
+@media (prefers-contrast: more) {
+  :root,
+  :root[data-theme="dark"] {
+    --secondary: var(--text);
+    --subtle: var(--text);
+    --glass-type: var(--text);
+    --cds-border: currentColor;
+    --glass-outline: currentColor;
+    --glass-edge: currentColor;
+  }
+}
+@media (forced-colors: active) {
+  .app-shell
+    :is(
+      button,
+      summary,
+      [role="tab"],
+      [role="radio"],
+      input,
+      textarea,
+      select
+    ) {
+    forced-color-adjust: auto;
+  }
+  .app-shell
+    :is(
+      button[aria-current="page"],
+      button[aria-selected="true"],
+      button[aria-checked="true"],
+      button[aria-pressed="true"]
+    ) {
+    outline: 2px solid Highlight;
+    outline-offset: -3px;
+  }
+  .app-shell :is(.composer-surface, .sidebar, .approval-request),
+  .overlay :is(.modal, .search-dialog) {
+    border: 1px solid CanvasText;
+  }
+  .app-shell [data-glass-highlight] {
+    visibility: hidden;
+  }
+}

@@ -22,18 +22,14 @@ TeamSwarm 面向本地单用户场景。Harness 使用你配置的账号或 API 
 <a id="install"></a>
 ## 安装
 
-[TeamSwarm 0.7.0](https://github.com/DrPei12/teamswarm/releases/tag/v0.7.0) 桌面包内置 Electron、Node.js、npm 和 Codex，其他 Harness 需单独安装。
+当前源码版本为 **TeamSwarm 0.7.5**。在 [GitHub Releases](https://github.com/DrPei12/teamswarm/releases) 选择已经发布的桌面安装包。源码标签和可下载的安装包可能属于不同版本，构建指定版本请参阅[从源码运行](#run-from-source)。
 
-- **Windows x64**：[TeamSwarm-0.7.0-Windows-x64.exe](https://github.com/DrPei12/teamswarm/releases/download/v0.7.0/TeamSwarm-0.7.0-Windows-x64.exe)
-- **macOS Apple Silicon**：[TeamSwarm-0.7.0-macOS-arm64.dmg](https://github.com/DrPei12/teamswarm/releases/download/v0.7.0/TeamSwarm-0.7.0-macOS-arm64.dmg) 或 [TeamSwarm-0.7.0-macOS-arm64.zip](https://github.com/DrPei12/teamswarm/releases/download/v0.7.0/TeamSwarm-0.7.0-macOS-arm64.zip)
-- **Linux x64**：[从源码构建](#run-from-source) AppImage 或 DEB。
-
-将下载文件的 SHA-256 与同版 [SHA256SUMS.txt](https://github.com/DrPei12/teamswarm/releases/download/v0.7.0/SHA256SUMS.txt) 中对应的条目比较。[发布清单](https://github.com/DrPei12/teamswarm/releases/download/v0.7.0/release-manifest.json)还记录了源码提交与构建指纹。
+桌面包包含 Electron、Node.js、npm 和 Codex，其他 Harness 可按需安装。Windows x64 使用 EXE，Apple Silicon 使用 DMG 或 ZIP。Linux x64 可从源码构建 AppImage 或 DEB。下载后，请对照同一版本中的 `SHA256SUMS.txt` 核验文件。
 
 **Windows：** 安装器未签名，系统会显示未知发布者。详见[代码签名策略](#code-signing-policy)。
 
 ```powershell
-Get-FileHash .\TeamSwarm-0.7.0-Windows-x64.exe -Algorithm SHA256
+Get-FileHash .\TeamSwarm-*-Windows-x64.exe -Algorithm SHA256
 ```
 
 运行安装器，从开始菜单打开 **TeamSwarm**。默认按用户安装。升级时先关闭应用、[备份服务数据](#data-and-recovery)，然后在同一系统账号和安装目录运行新版安装器。更新通过手动安装完成，卸载保留服务数据和项目文件。
@@ -41,8 +37,8 @@ Get-FileHash .\TeamSwarm-0.7.0-Windows-x64.exe -Algorithm SHA256
 **macOS：** 打开 DMG，将 **TeamSwarm.app** 复制到“应用程序”；使用 ZIP 时，解压后将 App 复制到同一目录。按下载格式运行对应的校验命令：
 
 ```sh
-shasum -a 256 TeamSwarm-0.7.0-macOS-arm64.dmg
-shasum -a 256 TeamSwarm-0.7.0-macOS-arm64.zip
+shasum -a 256 TeamSwarm-*-macOS-arm64.dmg
+shasum -a 256 TeamSwarm-*-macOS-arm64.zip
 ```
 
 本次 macOS 发布版未使用 Developer ID 签名，也未经过 Apple 公证。如果 macOS 阻止首次打开，可参阅 [Apple 针对单个 App 的批准操作说明](https://support.apple.com/zh-cn/102445)。
@@ -97,6 +93,14 @@ node report.mjs <json-file> --status open|done|blocked
 打开“成果与想法”，展开文件并选择历史版本和当前版本。关闭并重新打开 TeamSwarm，回到原团队，对该工作提出只读问题。兼容的 Harness 可以恢复原生会话；需要新会话时，从保存的项目事实接续。
 
 “协作”中的“已删除成员”保留成员的历史对话和工作。删除成员后无法再向其发送消息。消息因执行配置冲突而失败时，修正配置后可在原消息上重试；重试保留原消息和工作身份。
+
+## 仅由 Host 处理项目
+
+在新对话中选择项目目录，通过 **Continue with ChatGPT** 或受支持的 API 连接选择直连模型，再点击项目名旁的 **仅 Host**。这个选择随对话保存。Host 在当前项目内直接工作，无需添加 Worker。
+
+- **只读** 适合查找实现、追踪调用和解释错误。点击回复下方的文件名可以在编辑器中打开源码，有行号的引用会定位到相应行。
+- **逐项确认** 允许 Host 提出文件改动和检查命令。查看差异或命令参数后决定是否允许本次操作。Windows 上的命令需要兼容的本机 Codex 沙箱，运行时项目只读、临时目录可写、网络关闭。
+- **调整任务** 会停止旧回合并撤销待处理的确认。已保存的文件留在项目中，Host 依据补充要求继续。检查失败后可从原消息重试，在工作过程中展开先前的尝试。
 
 ## 对话上下文
 
@@ -225,14 +229,21 @@ TeamSwarm 按上述方式将工作区数据保存在你的设备上，没有项�
 备份或恢复前关闭应用及服务。从源码目录执行：
 
 ```sh
-node scripts/data-tools.mjs diagnostics --data-dir "/absolute/data-directory" --output "/absolute/diagnostics.json"
-node scripts/data-tools.mjs backup --data-dir "/absolute/data-directory" --output "/absolute/new-backup-directory"
-node scripts/data-tools.mjs restore --backup "/absolute/backup-directory" --data-dir "/absolute/new-data-directory"
+node scripts/dev/data-tools.mjs diagnostics --data-dir "/absolute/data-directory" --output "/absolute/diagnostics.json"
+node scripts/dev/data-tools.mjs backup --data-dir "/absolute/data-directory" --output "/absolute/new-backup-directory"
+node scripts/dev/data-tools.mjs restore --backup "/absolute/backup-directory" --data-dir "/absolute/new-data-directory"
 ```
 
 将示例路径换成实际路径，有空格时保留引号。安装包在 `resources/product` 提供 Windows 的 `TeamSwarm-Tools.cmd` 和 macOS/Linux 的 `TeamSwarm-Tools.sh`，Mac 应用内路径为 `Contents/Resources/product`，命令参数相同。
 
 诊断包含构建身份、记录数量、工作状态和 SQLite 完整性，省略对话正文、项目路径与凭据值。备份包含服务数据库、附件及服务所属配置和原生会话文件，应保存在私有位置。恢复校验文件哈希且要求新目录；将 `TEAM_DATA_DIR` 指向该目录，核对恢复后的团队再继续。结果不明的原生执行仍需恢复核对。
+
+## 工程目录
+
+- `apps/desktop` 是 Electron 主进程和预加载脚本，`apps/renderer` 是界面，`apps/server` 是本地服务。界面按对话、协作、历史、文件等功能分组，服务端的执行逻辑在 `src/runtime`。
+- `packages/contracts` 提供共享契约，`packages/harnesses` 存放扩展包。固定的第三方依赖在 `vendor`，配置在 `config`。
+- `scripts` 按启动、构建、桌面打包、发布和验证分组。跨应用测试在 `tests`，应用自己的测试在各自的 `test` 目录。
+- `.local` 存放本地运行数据、测试临时文件和证据，`.codex-local` 用于构建，`release` 存放桌面发布产物。
 
 <a id="run-from-source"></a>
 ## 从源码运行
@@ -266,7 +277,7 @@ npm run test:smoke
 
 这些检查使用本地夹具，不调用付费模型。在目标系统和架构运行 `npm run desktop:build` 构建桌面安装包，或用 `npm run desktop:unpacked` 生成未打包应用。Windows 安装器验证还需要 Python 3，源码路径宜较短；Linux 需要 Electron 桌面依赖、`tar` 和标准构建工具；macOS arm64 需要 Apple Silicon Mac。
 
-构建覆盖相应的 `release/win32-x64`、`release/linux-x64` 或 `release/darwin-arm64` 输出目录。发布清单和包内清单记录源码与文件哈希。[config/desktop-runtime.json](https://github.com/DrPei12/teamswarm/blob/main/config/desktop-runtime.json) 固定运行时下载来源，内置 npm 归档的来源与完整性见 [vendor/npm-runtime.json](https://github.com/DrPei12/teamswarm/blob/main/vendor/npm-runtime.json)，用 `python -B scripts/rebuild-npm-runtime.py --check` 核对重建结果。
+构建覆盖相应的 `release/win32-x64`、`release/linux-x64` 或 `release/darwin-arm64` 输出目录。发布清单和包内清单记录源码与文件哈希。[config/desktop-runtime.json](https://github.com/DrPei12/teamswarm/blob/main/config/desktop-runtime.json) 固定运行时下载来源，内置 npm 归档的来源与完整性见 [vendor/npm-runtime.json](https://github.com/DrPei12/teamswarm/blob/main/vendor/npm-runtime.json)，用 `python -B scripts/build/rebuild-npm-runtime.py --check` 核对重建结果。
 
 <a id="offline-audit"></a>
 ## 离线事件审计

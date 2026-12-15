@@ -1,4 +1,4 @@
-import type { ToolSpec } from "../types.js";
+import type { ToolSpec } from "../core/types.js";
 
 export const piChildReadChars = 12000;
 export const piChildRequestBytes = 256 * 1024;

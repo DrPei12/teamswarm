@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { createApp } from './app.js';
 import { loadHarnesses } from './runtime/harness/registry.js';
-import { loadCredentialFiles } from './runtime/credentials.js';
+import { loadCredentialFiles } from './runtime/permissions/credentials.js';
 
 loadCredentialFiles();
 

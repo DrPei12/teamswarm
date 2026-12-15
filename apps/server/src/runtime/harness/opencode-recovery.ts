@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { HarnessResult } from "../types.js";
+import type { HarnessResult } from "../core/types.js";
 
 // Older adapters persisted an unknown receipt for a native `length` finish.
 // Recover only a closed, exactly bound turn; never rewrite the original receipt.

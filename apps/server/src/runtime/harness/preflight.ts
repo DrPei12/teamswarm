@@ -1,11 +1,11 @@
-import { nativeAccess } from "../permission-options.js";
+import { nativeAccess } from "../permissions/permission-options.js";
 import { createHash, randomUUID } from "node:crypto";
 import { spawnOwned } from "./owned-process.js";
 import { createInterface } from "node:readline";
 import { existsSync, mkdirSync, realpathSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import type { Harness, PreparedExecutionEnvironment } from "../types.js";
-import { WorkspaceAccess } from "../workspace-access.js";
+import type { Harness, PreparedExecutionEnvironment } from "../core/types.js";
+import { WorkspaceAccess } from "../workspace/workspace-access.js";
 import { terminateNative } from "./native-support.js";
 
 export function prepareCodexHome() {

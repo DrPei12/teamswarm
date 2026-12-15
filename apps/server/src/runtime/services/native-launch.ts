@@ -7,7 +7,7 @@ import type {
   DevelopmentPreview,
   ManagedService,
 } from "@team/contracts/services";
-import type { Work } from "../types.js";
+import type { Work } from "../core/types.js";
 
 type Grant = {
   file: string;
